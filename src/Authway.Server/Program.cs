@@ -73,6 +73,7 @@ builder.Services.ConfigureApplicationCookie(options =>
 builder.Services.AddAuthwayMail();
 builder.Services.AddSingleton<RegisteredOrigins>();
 builder.Services.AddSingleton<MailQueue>();
+builder.Services.AddSingleton<SignInNotices>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MailQueue>());
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower);

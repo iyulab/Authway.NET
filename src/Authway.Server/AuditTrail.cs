@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Authway.Data;
+using Authway.Server.Mail;
 
 namespace Authway.Server;
 
@@ -60,7 +61,7 @@ internal static class AuditActions
 /// that it is not lost with a change that failed and does not disturb the one in progress; a failure to
 /// write it is logged and never fails what it records.
 /// </summary>
-internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvider time, ILogger<AuditTrail> logger)
+internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvider time, ILogger<AuditTrail> logger, SignInNotices notices)
 {
     public const string Info = "info";
     public const string Warning = "warning";
@@ -80,7 +81,7 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
     private const int MostUserAgent = 512;
 
     /// <summary>Records <paramref name="action"/> on a resource, as the caller of <paramref name="context"/> did it.</summary>
-    public Task RecordAsync(
+    public async Task RecordAsync(
         HttpContext? context,
         string action,
         string resourceType,
@@ -93,7 +94,7 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
         IReadOnlyDictionary<string, object?>? details = null)
     {
         var actorType = context?.Items[ActorItem] as string ?? (actorId is null ? "system" : "user");
-        return WriteAsync(new AuditLog
+        var written = await WriteAsync(new AuditLog
         {
             Id = Guid.NewGuid(),
             TenantId = AdminEndpoints.DefaultTenantId,
@@ -111,9 +112,16 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
             ErrorMsg = error,
             CreatedAt = time.GetUtcNow(),
         });
+
+        // The owner of an account is told of a change in how it signs in from the same record: for exactly
+        // the changes that were recorded as made.
+        if (written && success && Guid.TryParse(resourceId, out var accountId))
+        {
+            notices.Tell(action, accountId, context?.Request.Headers.AcceptLanguage.ToString());
+        }
     }
 
-    private async Task WriteAsync(AuditLog entry)
+    private async Task<bool> WriteAsync(AuditLog entry)
     {
         try
         {
@@ -121,10 +129,12 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
             var db = scope.ServiceProvider.GetRequiredService<AuthwayDbContext>();
             db.AuditLogs.Add(entry);
             await db.SaveChangesAsync();
+            return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             WriteFailed(logger, exception, entry.Action);
+            return false;
         }
     }
 
