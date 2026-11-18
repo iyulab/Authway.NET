@@ -94,7 +94,7 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
         IReadOnlyDictionary<string, object?>? details = null)
     {
         var actorType = context?.Items[ActorItem] as string ?? (actorId is null ? "system" : "user");
-        var written = await WriteAsync(new AuditLog
+        await WriteAsync(new AuditLog
         {
             Id = Guid.NewGuid(),
             TenantId = AdminEndpoints.DefaultTenantId,
@@ -113,15 +113,15 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
             CreatedAt = time.GetUtcNow(),
         });
 
-        // The owner of an account is told of a change in how it signs in from the same record: for exactly
-        // the changes that were recorded as made.
-        if (written && success && Guid.TryParse(resourceId, out var accountId))
+        // The owner of an account is told of a change in how it signs in whether or not its entry could be
+        // written: a notice that depended on the log would be lost to anyone who can make an entry fail.
+        if (success && Guid.TryParse(resourceId, out var accountId))
         {
             notices.Tell(action, accountId, context?.Request.Headers.AcceptLanguage.ToString());
         }
     }
 
-    private async Task<bool> WriteAsync(AuditLog entry)
+    private async Task WriteAsync(AuditLog entry)
     {
         try
         {
@@ -129,17 +129,29 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
             var db = scope.ServiceProvider.GetRequiredService<AuthwayDbContext>();
             db.AuditLogs.Add(entry);
             await db.SaveChangesAsync();
-            return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             WriteFailed(logger, exception, entry.Action);
-            return false;
         }
     }
 
-    private static string? Truncate(string? value, int most) =>
-        string.IsNullOrEmpty(value) ? null : value.Length <= most ? value : value[..most];
+    // What a caller chose (the User-Agent above all) is cut to the column that keeps it, and never in the middle of a
+    // surrogate pair: a lone half is not text the database takes, and an entry it refuses is not written at all.
+    private static string? Truncate(string? value, int most)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return null;
+        }
+
+        if (value.Length <= most)
+        {
+            return value;
+        }
+
+        return value[..(char.IsHighSurrogate(value[most - 1]) ? most - 1 : most)];
+    }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The audit entry for {Action} could not be written")]
     private static partial void WriteFailed(ILogger logger, Exception exception, string action);
