@@ -486,16 +486,33 @@ internal static class ClientEndpoints
             spec.AccessTokenStrategy = value;
         }
 
+        if (String(body, "token_endpoint_auth_method") is { } method)
+        {
+            // A confidential client sends its secret in the body or as HTTP Basic, and may move between the two (the
+            // secret stays); whether a client has a secret at all is decided when it is registered.
+            if (SecretMethods.Sends(method))
+            {
+                if (spec.Public)
+                {
+                    return Refuse("invalid_token_endpoint_auth_method", "A public client has no secret to send.", "token_endpoint_auth_method");
+                }
+
+                spec.SecretMethod = method;
+            }
+            else if (method != (spec.Public ? "none" : spec.SecretMethod))
+            {
+                return creating || method is not ("none" or "private_key_jwt")
+                    ? Refuse("invalid_token_endpoint_auth_method", $"Authenticating with “{method}” is not offered; a confidential client uses its secret, a public one nothing.", "token_endpoint_auth_method")
+                    : Refuse("token_endpoint_auth_method_is_fixed", "Whether a client authenticates with a secret, a key or nothing is decided when it is registered.", "token_endpoint_auth_method");
+            }
+        }
+
         return NotOffered(body);
     }
 
     /// <summary>What the contract has and this installation does not: said so, not ignored.</summary>
     private static IResult? NotOffered(JsonElement body)
     {
-        if (String(body, "token_endpoint_auth_method") is { } method && method != "none" && method != "client_secret_post")
-        {
-            return Refuse("invalid_token_endpoint_auth_method", $"Authenticating with “{method}” is not offered; a client uses its secret.", "token_endpoint_auth_method");
-        }
 
         foreach (var member in new[] { "jwks", "jwks_uri", "token_endpoint_auth_signing_alg" })
         {
@@ -623,7 +640,7 @@ internal static class ClientEndpoints
             ["post_logout_redirect_uris"] = spec.PostLogoutRedirectUris,
             ["allowed_origins"] = spec.AllowedOrigins,
             ["audience"] = spec.Audience,
-            ["token_endpoint_auth_method"] = spec.Public ? "none" : "client_secret_post",
+            ["token_endpoint_auth_method"] = spec.Public ? "none" : spec.SecretMethod,
             ["grant_types"] = spec.GrantTypes,
             ["scopes"] = spec.Scopes,
             ["enabled_auth_providers"] = spec.SignInMethods,
@@ -677,6 +694,10 @@ internal static class ClientEndpoints
         public string Logo { get; set; } = string.Empty;
         public string InitiateLoginUri { get; set; } = string.Empty;
         public string? AccessTokenStrategy { get; set; }
+
+        /// <summary>How a confidential client sends its secret: <c>client_secret_post</c> or <c>client_secret_basic</c>.</summary>
+        public string SecretMethod { get; set; } = SecretMethods.Body;
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UnixEpoch;
 
         public static ClientSpec From(OpenIddictApplicationDescriptor descriptor)
@@ -705,6 +726,7 @@ internal static class ClientEndpoints
                 Logo = Text("logo"),
                 InitiateLoginUri = Text("initiate_login_uri"),
                 AccessTokenStrategy = descriptor.Properties.ContainsKey("access_token_strategy") ? Text("access_token_strategy") : null,
+                SecretMethod = SecretMethods.Of(descriptor.Properties),
                 CreatedAt = DateTimeOffset.TryParse(Text("created_at"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : DateTimeOffset.UnixEpoch,
             };
         }
@@ -759,6 +781,7 @@ internal static class ClientEndpoints
             Set(descriptor, "logo", Logo);
             Set(descriptor, "initiate_login_uri", InitiateLoginUri);
             Set(descriptor, "access_token_strategy", AccessTokenStrategy ?? string.Empty);
+            Set(descriptor, SecretMethods.Property, SecretMethod);
             Set(descriptor, "created_at", CreatedAt.ToString("O", CultureInfo.InvariantCulture));
         }
 

@@ -85,8 +85,8 @@ public abstract partial class ServerTests
             Assert.Contains(claim, claims);
         }
 
-        // Only what a client can use is listed: a secret in the form, no HTTP Basic, no signed assertion.
-        Assert.Equal(["client_secret_post"], document.GetProperty("token_endpoint_auth_methods_supported").EnumerateArray().Select(m => m.GetString()));
+        // Only what a client can use is listed: its secret in the form or as HTTP Basic, no signed assertion.
+        Assert.Equal(["client_secret_basic", "client_secret_post"], document.GetProperty("token_endpoint_auth_methods_supported").EnumerateArray().Select(m => m.GetString()).Order());
         Assert.False(document.TryGetProperty("token_endpoint_auth_signing_alg_values_supported", out _));
         Assert.False(document.GetProperty("frontchannel_logout_supported").GetBoolean());
         Assert.False(document.GetProperty("request_uri_parameter_supported").GetBoolean());

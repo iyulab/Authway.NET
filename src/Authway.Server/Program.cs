@@ -129,17 +129,18 @@ builder.Services.AddOpenIddict()
         options.RegisterScopes(Scopes.Email, Scopes.Profile, Scopes.OfflineAccess);
 
         ErrorPage.Add(options);
+        SecretMethods.Add(options);
 
         // What a token says, as the discovery document advertises it.
         options.RegisterClaims(Claims.Subject, Identities.TenantId, Claims.Email, Claims.EmailVerified, Claims.Name, Claims.AuthenticationTime, Claims.AuthenticationMethodReference);
 
-        // A client proves itself with its secret in the form of the request, as the contract says: the metadata does
-        // not offer HTTP Basic, nor a signed assertion — no client can be registered to use one, and discovery says
-        // only what a client can use. (It runs after the handlers that fill the document in.)
+        // A client proves itself with its secret — in the body of the request or as HTTP Basic, whichever it was
+        // registered with (SecretMethods). The metadata does not offer a signed assertion: no client can be registered
+        // to use one, and discovery says only what a client can use. (It runs after the handlers that fill the
+        // document in.)
         options.AddEventHandler<OpenIddict.Server.OpenIddictServerEvents.HandleConfigurationRequestContext>(builder =>
             builder.UseInlineHandler(context =>
             {
-                context.TokenEndpointAuthenticationMethods.Remove(ClientAuthenticationMethods.ClientSecretBasic);
                 context.TokenEndpointAuthenticationMethods.Remove(ClientAuthenticationMethods.PrivateKeyJwt);
                 context.Metadata.Remove("token_endpoint_auth_signing_alg_values_supported");
 
