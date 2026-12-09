@@ -25,6 +25,12 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
     /// <summary>The links mailed to prove an address or to choose a new password.</summary>
     public DbSet<EmailToken> EmailTokens => Set<EmailToken>();
 
+    /// <summary>The tickets administrators asked for to sign an account in.</summary>
+    public DbSet<SignInTicket> SignInTickets => Set<SignInTicket>();
+
+    /// <summary>The settings an administrator keeps for the installation.</summary>
+    public DbSet<Setting> Settings => Set<Setting>();
+
     /// <summary>What was done, by whom: the audit log.</summary>
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
@@ -37,6 +43,7 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
         {
             user.ToTable("users");
             user.Property(u => u.AvatarUrl).HasMaxLength(2048);
+            user.Property(u => u.AccountKind).HasMaxLength(16).HasDefaultValue(AccountKinds.Person);
         });
         builder.Entity<IdentityRole<Guid>>().ToTable("roles");
         builder.Entity<IdentityUserRole<Guid>>().ToTable("user_roles");
@@ -69,6 +76,23 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
             token.HasIndex(t => t.TokenHash).IsUnique();
             // How many links an account was sent lately.
             token.HasIndex(t => new { t.UserId, t.Purpose, t.CreatedAt });
+        });
+
+        builder.Entity<SignInTicket>(ticket =>
+        {
+            ticket.ToTable("sign_in_tickets");
+            ticket.HasKey(t => t.Id);
+            ticket.Property(t => t.ClientId).HasMaxLength(256);
+            ticket.Property(t => t.TokenHash).HasMaxLength(64);
+            ticket.HasIndex(t => t.TokenHash).IsUnique();
+            ticket.HasIndex(t => t.UserId);
+        });
+
+        builder.Entity<Setting>(setting =>
+        {
+            setting.ToTable("settings");
+            setting.HasKey(s => s.Name);
+            setting.Property(s => s.Name).HasMaxLength(64);
         });
 
         builder.Entity<AuditLog>(entry =>

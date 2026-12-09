@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Json;
 using Authway.Data;
 using OpenIddict.Abstractions;
 using OpenIddict.Server.AspNetCore;
@@ -13,12 +14,21 @@ internal static class Identities
     /// <summary>The claim that says which tenant a person belongs to; always present, and the one tenant's id here.</summary>
     public const string TenantId = "tenant_id";
 
+    /// <summary>The claim that says an account is one a program operates; absent for a person's.</summary>
+    public const string AccountKind = "account_kind";
+
+    /// <summary>How a person signs in with a password, as <c>amr</c> names it.</summary>
+    public const string ByPassword = "pwd";
+
+    /// <summary>How an account signs in with a ticket an administrator asked for, as <c>amr</c> names it.</summary>
+    public const string ByTicket = "ticket";
+
     /// <summary>
     /// The identity a code, and the tokens it is exchanged for, are issued
     /// for. The access token says who and how to reach them; the ID token says
     /// what the application asked about them (<c>email</c>, <c>profile</c>).
     /// </summary>
-    public static ClaimsIdentity Of(ApplicationUser user, IEnumerable<string> scopes, DateTimeOffset authenticatedAt, IEnumerable<string>? audiences = null)
+    public static ClaimsIdentity Of(ApplicationUser user, IEnumerable<string> scopes, DateTimeOffset authenticatedAt, IEnumerable<string>? audiences = null, string method = ByPassword)
     {
         var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
         identity.SetClaim(Claims.Subject, user.Id.ToString());
@@ -27,7 +37,13 @@ internal static class Identities
         identity.SetClaim(Claims.Name, user.DisplayName ?? user.Email);
         identity.SetClaim(TenantId, AdminEndpoints.DefaultTenantId.ToString());
         // How the person signed in, as a list — the form the claim has in the contract even with one entry.
-        identity.AddClaim(new Claim(Claims.AuthenticationMethodReference, "[\"pwd\"]", "JSON_ARRAY"));
+        identity.AddClaim(new Claim(Claims.AuthenticationMethodReference, JsonSerializer.Serialize(new[] { method }), "JSON_ARRAY"));
+        if (user.AccountKind == AccountKinds.Automation)
+        {
+            // A resource server reads it at the top level of the access token, as the ID token has it.
+            identity.SetClaim(AccountKind, AccountKinds.Automation);
+        }
+
         identity.AddClaim(new Claim(Claims.AuthenticationTime, authenticatedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
         identity.SetScopes(scopes);
 
@@ -55,6 +71,7 @@ internal static class Identities
                 yield return Destinations.IdentityToken;
                 break;
             case TenantId:
+            case AccountKind:
             case Claims.AuthenticationMethodReference:
                 yield return Destinations.AccessToken;
                 yield return Destinations.IdentityToken;

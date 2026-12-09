@@ -2,6 +2,7 @@ using Authway.Data;
 using Authway.Server.Flows;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.WebUtilities;
 using OpenIddict.Abstractions;
 
 namespace Authway.Server;
@@ -25,6 +26,7 @@ internal static class LoginFlowEndpoints
         flows.MapGet("/{flow}", GetAsync);
         flows.MapGet("/{flow}/social/{provider}", SocialAsync);
         flows.MapPost("/{flow}/password", SubmitPasswordAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
+        flows.MapPost("/{flow}/ticket", SubmitTicketAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
     }
 
     private static async Task<IResult> GetAsync(string flow, HttpContext context, IFlowStore store, IOpenIddictApplicationManager applications)
@@ -140,6 +142,16 @@ internal static class LoginFlowEndpoints
             return InvalidCredentials();
         }
 
+        // An account a program operates signs in by ticket and no other way: a password set through its mailbox
+        // is refused as a wrong one is.
+        if (user.AccountKind == AccountKinds.Automation)
+        {
+            store.Fail(flow);
+            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user.Id.ToString(), success: false, severity: AuditTrail.Warning,
+                error: "password for an account a program operates", actorId: user.Id, actorEmail: user.Email);
+            return InvalidCredentials();
+        }
+
         // The right password is refused for an account an administrator has suspended; a wrong one says nothing of it.
         if (user.Suspended)
         {
@@ -158,6 +170,68 @@ internal static class LoginFlowEndpoints
         store.SignedIn(flow, user.Id.ToString());
         await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email);
         return Results.Json(new Redirect("redirect", open!.ContinueTo), LoginFlowJson.Options);
+    }
+
+    /// <summary>
+    /// Signs in the account a ticket was issued for. The ticket is presented by whoever holds it, from outside the
+    /// browser, so the answer hands the sign-in over to the browser that follows it (<see cref="TicketSignIns"/>).
+    /// Every refusal is the answer a wrong password gets.
+    /// </summary>
+    private static async Task<IResult> SubmitTicketAsync(
+        string flow,
+        TicketRequest? body,
+        HttpContext context,
+        IFlowStore store,
+        UserManager<ApplicationUser> users,
+        SignInTickets tickets,
+        TicketSignIns handOver,
+        InstallationSettings settings,
+        IOpenIddictApplicationManager applications,
+        AuditTrail audit)
+    {
+        using var hold = await store.HoldAsync(flow);
+        var state = store.Find(flow, FlowKind.Login, out var open);
+        if (state != FlowState.Open)
+        {
+            return state == FlowState.Unknown ? Problems.UnknownFlow() : Problems.ExpiredFlow();
+        }
+
+        if (await applications.FindByClientIdAsync(open!.ClientId) is { } application && !await applications.IsOnAsync(application))
+        {
+            store.Complete(flow);
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "unauthorized_client", "This application is turned off.");
+        }
+
+        if (string.IsNullOrEmpty(body?.Ticket))
+        {
+            return Problems.Refuse(StatusCodes.Status400BadRequest, "invalid_request", "A ticket is required.");
+        }
+
+        // A flow that no browser holds a secret for cannot hand a sign-in over to one.
+        if (open.Browser is null)
+        {
+            store.Fail(flow);
+            return InvalidCredentials();
+        }
+
+        var userId = await tickets.RedeemAsync(body.Ticket, open.ClientId);
+        var user = userId is { } id ? await users.FindByIdAsync(id.ToString()) : null;
+        var refused = user is null ? "not a ticket of this application"
+            : user.Suspended ? "suspended"
+            : user.AccountKind == AccountKinds.Automation && !await settings.AutomationAccountsAsync() ? "accounts a program operates are not allowed"
+            : null;
+        if (refused is not null)
+        {
+            store.Fail(flow);
+            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user?.Id.ToString(), success: false, severity: AuditTrail.Warning,
+                error: refused, actorId: user?.Id, actorEmail: user?.Email);
+            return InvalidCredentials();
+        }
+
+        store.Complete(flow);
+        var key = handOver.Keep(user!.Id.ToString(), open.ClientId, open.Browser);
+        await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email);
+        return Results.Json(new Redirect("redirect", QueryHelpers.AddQueryString(open.ContinueTo, TicketSignIns.Parameter, key)), LoginFlowJson.Options);
     }
 
     private static readonly ApplicationUser NoAccount = new();
@@ -186,6 +260,8 @@ internal static class LoginFlowEndpoints
     }
 
     private sealed record PasswordRequest(string? Email, string? Password, bool Remember);
+
+    private sealed record TicketRequest(string? Ticket);
 
     private sealed record Redirect(string Next, string RedirectTo);
 

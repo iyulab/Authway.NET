@@ -32,6 +32,8 @@ internal static class AuthorizationEndpoint
         UserManager<ApplicationUser> users,
         IFlowStore flows,
         Consents consents,
+        TicketSignIns ticketSignIns,
+        SignInManager<ApplicationUser> signIn,
         TimeProvider time)
     {
         var request = context.GetOpenIddictServerRequest()
@@ -48,6 +50,25 @@ internal static class AuthorizationEndpoint
         var session = await context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var authenticatedAt = AuthTime.Of(session);
 
+        // A sign-in a ticket answered, handed over to this browser: the account it signed in, now. A person's
+        // account gets the session a sign-in gives; one a program operates gets none, so that its next request
+        // asks for a sign-in again.
+        ApplicationUser? byTicket = null;
+        if (ticketSignIns.Take(request.GetParameter(TicketSignIns.Parameter)?.ToString(), request.ClientId!, context) is { } handedOver)
+        {
+            byTicket = await users.FindByIdAsync(handedOver.UserId);
+            if (byTicket is null || byTicket.Suspended)
+            {
+                return Refuse(Errors.LoginRequired, "The user is not signed in.");
+            }
+
+            authenticatedAt = time.GetUtcNow();
+            if (byTicket.AccountKind != AccountKinds.Automation)
+            {
+                await signIn.SignInAsync(byTicket, AuthTime.Of(false, authenticatedAt.Value, Identities.ByTicket));
+            }
+        }
+
         // The application can ask for a sign-in that is not an old one: always (prompt=login), or
         // no older than so many seconds (max_age; 0 is the same as always). A session that is
         // older than that is not the answer, however valid it still is. The age is counted in
@@ -55,7 +76,7 @@ internal static class AuthorizationEndpoint
         var signInAgain = request.HasPromptValue(PromptValues.Login)
             || (request.MaxAge is { } maxAge && authenticatedAt is { } at && (long)(time.GetUtcNow() - at).TotalSeconds > maxAge);
 
-        if (authenticatedAt is null || signInAgain)
+        if (byTicket is null && (authenticatedAt is null || signInAgain))
         {
             if (request.HasPromptValue(PromptValues.None))
             {
@@ -69,11 +90,12 @@ internal static class AuthorizationEndpoint
                 request.GetScopes(),
                 ResumeUrl(context, PromptValues.Login),
                 HintsOf(request),
-                rejectTo: ErrorTo(request, Errors.InvalidRequest, "The sign-in method is not available for this application."));
+                rejectTo: ErrorTo(request, Errors.InvalidRequest, "The sign-in method is not available for this application."),
+                browser: TicketSignIns.BrowserSecret(context));
             return Results.Redirect($"{LoginScreen}?flow={Uri.EscapeDataString(flow.Id)}");
         }
 
-        var user = await users.GetUserAsync(session.Principal!);
+        var user = byTicket ?? await users.GetUserAsync(session.Principal!);
         if (user is null)
         {
             return Refuse(Errors.LoginRequired, "The user is not signed in.");
@@ -97,6 +119,12 @@ internal static class AuthorizationEndpoint
 
         if (consent is null)
         {
+            // A program cannot answer the consent screen, and has no session to come back to it with.
+            if (byTicket?.AccountKind == AccountKinds.Automation)
+            {
+                return Refuse(Errors.ConsentRequired, "An account a program operates cannot be asked; the application must not ask for consent.");
+            }
+
             if (request.HasPromptValue(PromptValues.None))
             {
                 return Refuse(Errors.ConsentRequired, "The user has not allowed this application.");
@@ -114,7 +142,7 @@ internal static class AuthorizationEndpoint
             return Results.Redirect($"{ConsentScreen}?flow={Uri.EscapeDataString(ask.Id)}");
         }
 
-        var identity = Identities.Of(user, consent.Scopes, authenticatedAt.Value);
+        var identity = Identities.Of(user, consent.Scopes, authenticatedAt!.Value, method: byTicket is null ? AuthTime.MethodOf(session) : Identities.ByTicket);
         identity.SetAuthorizationId(consent.AuthorizationId);
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -129,7 +157,7 @@ internal static class AuthorizationEndpoint
         var kept = new List<KeyValuePair<string, StringValues>>();
         foreach (var (name, value) in parameters)
         {
-            if (name == Consents.AnsweredParameter)
+            if (name == Consents.AnsweredParameter || name == TicketSignIns.Parameter)
             {
                 continue;
             }

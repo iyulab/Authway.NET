@@ -84,6 +84,9 @@ builder.Services.AddHostedService<AuditRetention>();
 SignInLimit.Add(builder.Services);
 builder.Services.AddSingleton<IFlowStore, MemoryFlowStore>();
 builder.Services.AddScoped<Consents>();
+builder.Services.AddScoped<SignInTickets>();
+builder.Services.AddScoped<InstallationSettings>();
+builder.Services.AddSingleton<TicketSignIns>();
 
 // The schema is brought up to date when the server starts (the host's configuration is read by then).
 if (builder.Configuration.GetValue("Authway:Database:MigrateOnStart", true))

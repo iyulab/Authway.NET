@@ -21,6 +21,8 @@ internal static class UserEndpoints
     public static void Map(RouteGroupBuilder admin)
     {
         admin.MapGet("/users", ListAsync);
+        admin.MapPost("/users", CreateAsync);
+        admin.MapPost("/users/{id}/sign-in-tickets", IssueTicketAsync);
         admin.MapPost("/users/search", SearchAsync);
         admin.MapGet("/users/{id}", GetAsync);
         admin.MapPut("/users/{id}", UpdateAsync);
@@ -41,6 +43,130 @@ internal static class UserEndpoints
         var total = await users.Users.CountAsync();
         var page = await users.Users.AsNoTracking().OrderByDescending(u => u.CreatedAt).ThenBy(u => u.Id).Skip(offset).Take(limit).ToListAsync();
         return Results.Json(new Dictionary<string, object> { ["users"] = page.Select(ToJson).ToList(), ["total"] = total, ["limit"] = limit, ["offset"] = offset });
+    }
+
+    /// <summary>
+    /// Creates an account without an invitation and without mail: an administrator's act, of the weight of an
+    /// invitation. The address is the administrator's say-so and is kept unproved; the account has no password and
+    /// signs in first by a ticket (<see cref="IssueTicketAsync"/>).
+    /// </summary>
+    private static async Task<IResult> CreateAsync(HttpContext context, UserManager<ApplicationUser> users, InstallationSettings settings, AuditTrail audit)
+    {
+        var (body, bad) = await ReadBodyAsync(context.Request);
+        if (bad is not null)
+        {
+            return bad;
+        }
+
+        if (TenantRefusal(context, body!.Value) is { } wrongTenant)
+        {
+            return wrongTenant;
+        }
+
+        if (String(body.Value, "email")?.Trim() is not { Length: > 0 } email || !email.Contains('@', StringComparison.Ordinal))
+        {
+            return Refuse("invalid_request", "A valid email address is required.", "email");
+        }
+
+        if (String(body.Value, "name")?.Trim() is not { Length: > 0 } name)
+        {
+            return Refuse("invalid_request", "A name is required.", "name");
+        }
+
+        var kind = AccountKinds.Person;
+        if (body.Value.TryGetProperty("account_kind", out var named))
+        {
+            kind = named.ValueKind == System.Text.Json.JsonValueKind.String ? named.GetString()! : string.Empty;
+            if (kind is not (AccountKinds.Person or AccountKinds.Automation))
+            {
+                return Refuse("invalid_request", "account_kind is person or automation.", "account_kind");
+            }
+        }
+
+        if (kind == AccountKinds.Automation && !await settings.AutomationAccountsAsync())
+        {
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "automation_accounts_off", "This installation does not allow accounts a program operates.");
+        }
+
+        if (await users.FindByEmailAsync(email) is not null)
+        {
+            return Problems.Refuse(StatusCodes.Status409Conflict, "user_exists", "An account with this address already exists.");
+        }
+
+        var user = new ApplicationUser { UserName = email, Email = email, DisplayName = name, AccountKind = kind };
+        var created = await users.CreateAsync(user);
+        if (!created.Succeeded)
+        {
+            return Refuse("invalid_request", created.Errors.First().Description, "email");
+        }
+
+        await audit.RecordAsync(context, AuditActions.UserCreated, "user", user.Id.ToString());
+        return Results.Json(new { user = ToJson(user) }, statusCode: StatusCodes.Status201Created);
+    }
+
+    /// <summary>
+    /// A single-use ticket that signs the account in to one application, shown once. An account a program
+    /// operates may have one whenever the installation allows such accounts; a person's account only until it has
+    /// a way in of its own (a password or a proved address). A suspended account gets none.
+    /// </summary>
+    private static async Task<IResult> IssueTicketAsync(
+        string id,
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IOpenIddictApplicationManager applications,
+        InstallationSettings settings,
+        SignInTickets tickets,
+        AuditTrail audit)
+    {
+        var (user, notFound) = await FindAsync(users, id);
+        if (notFound is not null)
+        {
+            return notFound;
+        }
+
+        var (body, bad) = await ReadBodyAsync(context.Request);
+        if (bad is not null)
+        {
+            return bad;
+        }
+
+        if (String(body!.Value, "client_id")?.Trim() is not { Length: > 0 } clientId)
+        {
+            return Refuse("invalid_request", "client_id is required.", "client_id");
+        }
+
+        // One of the installation's applications, and one that is on: a ticket for anything else could never sign in.
+        if (await applications.FindByClientIdAsync(clientId) is not { } application || !await applications.IsOnAsync(application))
+        {
+            return Refuse("invalid_request", "There is no such application, or it is turned off.", "client_id");
+        }
+
+        if (user!.Suspended)
+        {
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "account_suspended", "This account has been suspended.");
+        }
+
+        var allowed = user.AccountKind == AccountKinds.Automation
+            ? await settings.AutomationAccountsAsync()
+            : !user.EmailConfirmed && !await users.HasPasswordAsync(user);
+        if (!allowed)
+        {
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "ticket_not_allowed", user.AccountKind == AccountKinds.Automation
+                ? "This installation does not allow accounts a program operates."
+                : "This account has a way in of its own.");
+        }
+
+        var (ticket, expiresAt) = await tickets.IssueAsync(user.Id, clientId);
+        await audit.RecordAsync(context, AuditActions.UserSignInTicketIssued, "user", id);
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Json(
+            new Dictionary<string, object>
+            {
+                ["ticket"] = ticket,
+                ["expires_at"] = expiresAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                ["client_id"] = clientId,
+            },
+            statusCode: StatusCodes.Status201Created);
     }
 
     private static async Task<IResult> SearchAsync(HttpContext context, UserManager<ApplicationUser> users)
@@ -154,6 +280,7 @@ internal static class UserEndpoints
         UserManager<ApplicationUser> users,
         IOpenIddictTokenManager tokens,
         IOpenIddictAuthorizationManager authorizations,
+        SignInTickets tickets,
         AuditTrail audit)
     {
         var (user, notFound) = await FindAsync(users, id);
@@ -161,6 +288,8 @@ internal static class UserEndpoints
         {
             return notFound;
         }
+
+        await tickets.ForgetAsync(user!.Id);
 
         // What the person was given stops working with the account.
         var subject = user!.Id.ToString();
@@ -197,6 +326,7 @@ internal static class UserEndpoints
             ["tenant_id"] = AdminEndpoints.DefaultTenantId.ToString(),
             ["email"] = user.Email,
             ["email_verified"] = user.EmailConfirmed,
+            ["account_kind"] = user.AccountKind,
             ["active"] = !user.Suspended && !(user.LockoutEnd is { } lockedUntil && lockedUntil > DateTimeOffset.UtcNow),
             ["avatar_url"] = user.AvatarUrl ?? string.Empty,
             ["connections"] = Array.Empty<string>(),

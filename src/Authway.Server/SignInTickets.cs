@@ -1,0 +1,186 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using Authway.Data;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+
+namespace Authway.Server;
+
+/// <summary>
+/// Single-use tickets an administrator asks for to sign an account in to one application, where the account has
+/// no other way in yet (a person's first sign-in with no mailbox) or never will (an account a program operates).
+/// A ticket is good for <see cref="Lifetime"/>, once, and only in a sign-in of the application it was issued for.
+/// </summary>
+internal sealed class SignInTickets(AuthwayDbContext db, TimeProvider time)
+{
+    /// <summary>How long a ticket is good for once it is issued.</summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+
+    /// <summary>Issues a ticket for the account and the application, and returns it with when it runs out. Only its hash is kept.</summary>
+    public async Task<(string Ticket, DateTimeOffset ExpiresAt)> IssueAsync(Guid userId, string clientId)
+    {
+        var ticket = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var now = time.GetUtcNow();
+        var row = new SignInTicket
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            ClientId = clientId,
+            TokenHash = Hash(ticket),
+            CreatedAt = now,
+            ExpiresAt = now.Add(Lifetime),
+        };
+        db.SignInTickets.Add(row);
+        await db.SaveChangesAsync();
+        return (ticket, row.ExpiresAt);
+    }
+
+    /// <summary>
+    /// Spends the ticket in a sign-in of the application and returns the account it was issued for; null for a
+    /// ticket that is not one, is another application's, ran out or was spent. Of two sign-ins presenting the same
+    /// ticket at once, one gets the account.
+    /// </summary>
+    public async Task<Guid?> RedeemAsync(string ticket, string clientId)
+    {
+        if (string.IsNullOrEmpty(ticket))
+        {
+            return null;
+        }
+
+        var hash = Hash(ticket);
+        var now = time.GetUtcNow();
+        var found = await db.SignInTickets.AsNoTracking()
+            .Where(t => t.TokenHash == hash && t.ClientId == clientId && t.UsedAt == null && t.ExpiresAt > now)
+            .Select(t => new { t.Id, t.UserId })
+            .FirstOrDefaultAsync();
+        if (found is null)
+        {
+            return null;
+        }
+
+        // Spent only if nobody spent it in between: the update is the decision.
+        var spent = await db.SignInTickets
+            .Where(t => t.Id == found.Id && t.UsedAt == null)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.UsedAt, now));
+        return spent == 1 ? found.UserId : null;
+    }
+
+    /// <summary>Forgets the tickets of an account that is being deleted.</summary>
+    public Task ForgetAsync(Guid userId) => db.SignInTickets.Where(t => t.UserId == userId).ExecuteDeleteAsync();
+
+    private static string Hash(string ticket) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ticket)));
+}
+
+/// <summary>
+/// A sign-in a ticket answered, waiting for the browser that follows the answer. The ticket is presented from
+/// outside the browser, with none of its cookies, so the account is handed over by a single-use id the answer
+/// carries back to the authorization endpoint: whichever browser follows it is the one signed in.
+/// </summary>
+internal sealed record TicketSignIn(string UserId, string ClientId, string Browser, DateTimeOffset ExpiresAt);
+
+/// <summary>
+/// The sign-ins tickets answered, kept in the memory of the process until a browser takes them, briefly. Only the
+/// browser that opened the flow can take one: the authorization endpoint gives that browser a secret in a cookie
+/// (<see cref="BrowserSecret"/>) and the flow keeps its hash, so a link with the id sent to someone else signs
+/// nobody in.
+/// </summary>
+internal sealed class TicketSignIns(TimeProvider time)
+{
+    /// <summary>The parameter of the authorization request the answer carries the id in.</summary>
+    public const string Parameter = "authway_ticket_sign_in";
+
+    /// <summary>The cookie the browser that opens a sign-in holds its secret in.</summary>
+    public const string BrowserCookie = "authway_browser";
+
+    /// <summary>
+    /// The hash of the secret this browser holds, giving it one (in an HttpOnly cookie seen only by the
+    /// authorization endpoint) if it has none yet.
+    /// </summary>
+    public static string BrowserSecret(HttpContext context)
+    {
+        if (context.Request.Cookies[BrowserCookie] is not { Length: >= 32 } secret)
+        {
+            secret = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            context.Response.Cookies.Append(BrowserCookie, secret, new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = context.Request.IsHttps,
+                SameSite = SameSiteMode.Lax,
+                Path = "/connect/authorize",
+            });
+        }
+
+        return HashOf(secret);
+    }
+
+    /// <summary>The hash of the secret the browser of this request holds; null when it holds none.</summary>
+    private static string? BrowserOf(HttpContext context) =>
+        context.Request.Cookies[BrowserCookie] is { Length: > 0 } secret ? HashOf(secret) : null;
+
+    private static string HashOf(string secret) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+
+    private readonly ConcurrentDictionary<string, TicketSignIn> _waiting = new();
+
+    /// <summary>Keeps the sign-in for the browser to take, and returns the id to hand it over by.</summary>
+    public string Keep(string userId, string clientId, string browser)
+    {
+        var now = time.GetUtcNow();
+        foreach (var (id, waiting) in _waiting)
+        {
+            if (waiting.ExpiresAt <= now)
+            {
+                _waiting.TryRemove(id, out _);
+            }
+        }
+
+        var key = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        _waiting[key] = new TicketSignIn(userId, clientId, browser, now.Add(Lifetime));
+        return key;
+    }
+
+    /// <summary>
+    /// Takes the sign-in, once, for a request of the same application from the browser that opened the flow; null
+    /// when there is none to take.
+    /// </summary>
+    public TicketSignIn? Take(string? id, string clientId, HttpContext context)
+    {
+        if (string.IsNullOrEmpty(id)
+            || !_waiting.TryGetValue(id, out var waiting)
+            || waiting.ClientId != clientId
+            || BrowserOf(context) is not { } browser
+            || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(browser), Encoding.ASCII.GetBytes(waiting.Browser)))
+        {
+            return null;
+        }
+
+        return _waiting.TryRemove(id, out waiting) && waiting.ExpiresAt > time.GetUtcNow() ? waiting : null;
+    }
+}
+
+/// <summary>The settings an administrator keeps for the installation, the contract's tenant settings.</summary>
+internal sealed class InstallationSettings(AuthwayDbContext db)
+{
+    /// <summary>Administrators may create accounts a program operates. Off unless an administrator turned it on.</summary>
+    public const string AutomationAccounts = "automation_accounts";
+
+    public async Task<bool> AutomationAccountsAsync() =>
+        await db.Settings.AsNoTracking().Where(s => s.Name == AutomationAccounts).Select(s => s.Value).FirstOrDefaultAsync() == "true";
+
+    public async Task SetAutomationAccountsAsync(bool on)
+    {
+        var row = await db.Settings.FindAsync(AutomationAccounts);
+        if (row is null)
+        {
+            db.Settings.Add(new Setting { Name = AutomationAccounts, Value = on ? "true" : "false" });
+        }
+        else
+        {
+            row.Value = on ? "true" : "false";
+        }
+
+        await db.SaveChangesAsync();
+    }
+}

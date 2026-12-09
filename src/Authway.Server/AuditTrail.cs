@@ -17,6 +17,8 @@ internal static class AuditActions
     public const string UserPasswordChanged = "user.password_changed";
     public const string UserEmailVerified = "user.email_verified";
     public const string UserSuspended = "user.suspended";
+    public const string UserSignInTicketIssued = "user.sign_in_ticket_issued";
+    public const string TenantUpdated = "tenant.updated";
     public const string UserReactivated = "user.reactivated";
     public const string ClientCreated = "client.created";
     public const string ClientUpdated = "client.updated";

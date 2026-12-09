@@ -14,12 +14,24 @@ internal static class AuthTime
 {
     private const string Key = "authway:auth_time";
 
+    private const string MethodKey = "authway:amr";
+
     /// <summary>The session of a person who has just signed in.</summary>
-    public static AuthenticationProperties Of(bool persistent, DateTimeOffset now) => new()
+    public static AuthenticationProperties Of(bool persistent, DateTimeOffset now, string method = Identities.ByPassword) => new()
     {
         IsPersistent = persistent,
-        Items = { [Key] = now.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) },
+        Items =
+        {
+            [Key] = now.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
+            [MethodKey] = method,
+        },
     };
+
+    /// <summary>How the person proved who they are when the session began (<c>amr</c>): a password unless the session says otherwise.</summary>
+    public static string MethodOf(AuthenticateResult session) =>
+        session.Succeeded && session.Properties!.Items.TryGetValue(MethodKey, out var method) && method is { Length: > 0 }
+            ? method
+            : Identities.ByPassword;
 
     /// <summary>When the person signed in, or null when there is no session.</summary>
     public static DateTimeOffset? Of(AuthenticateResult session)

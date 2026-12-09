@@ -77,13 +77,27 @@ internal static class TokenEndpoint
                 [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
         }
 
-        var identity = Identities.Of(user, principal.GetScopes(), signedInAt, application is null ? null : await AudienceOfAsync(applications, application));
+        var identity = Identities.Of(user, principal.GetScopes(), signedInAt, application is null ? null : await AudienceOfAsync(applications, application), MethodOf(principal));
         if (principal.GetAuthorizationId() is { } authorization)
         {
             identity.SetAuthorizationId(authorization);
         }
 
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+    }
+
+    /// <summary>How the person signed in, as the code or the refresh token says: it stays what it was.</summary>
+    private static string MethodOf(ClaimsPrincipal principal)
+    {
+        var amr = principal.GetClaim(Claims.AuthenticationMethodReference);
+        try
+        {
+            return amr is not null && System.Text.Json.JsonSerializer.Deserialize<string[]>(amr) is [{ } first, ..] ? first : Identities.ByPassword;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return amr ?? Identities.ByPassword;
+        }
     }
 
     /// <summary>The resource servers an application is registered for (its <c>audience</c>); none for an application registered for none.</summary>

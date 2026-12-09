@@ -35,6 +35,7 @@ public enum FlowKind
 /// <param name="ExpiresAt">When the person has run out of time.</param>
 /// <param name="Subject">Who the flow is asking, when it asks one person in particular.</param>
 /// <param name="RejectTo">Where the browser goes when the person says no: back to the application, with the error.</param>
+/// <param name="Browser">The hash of the secret the browser that opened the flow holds, when the flow is answered from outside it.</param>
 public sealed record Flow(
     string Id,
     FlowKind Kind,
@@ -46,7 +47,8 @@ public sealed record Flow(
     DateTimeOffset OpenedAt,
     DateTimeOffset ExpiresAt,
     string? Subject = null,
-    string? RejectTo = null);
+    string? RejectTo = null,
+    string? Browser = null);
 
 /// <summary>What a flow id stands for.</summary>
 public enum FlowState
@@ -65,7 +67,7 @@ public enum FlowState
 public interface IFlowStore
 {
     /// <summary>Opens a flow for the request and returns it.</summary>
-    Flow Open(FlowKind kind, string clientId, string clientName, IReadOnlyList<string> requestedScope, string continueTo, FlowHints hints, string? subject = null, string? rejectTo = null);
+    Flow Open(FlowKind kind, string clientId, string clientName, IReadOnlyList<string> requestedScope, string continueTo, FlowHints hints, string? subject = null, string? rejectTo = null, string? browser = null);
 
     /// <summary>
     /// Says what the id stands for and, for an open flow of that kind, returns

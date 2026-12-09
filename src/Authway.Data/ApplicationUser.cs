@@ -20,6 +20,22 @@ public class ApplicationUser : IdentityUser<Guid>
     /// </summary>
     public bool Suspended { get; set; }
 
+    /// <summary>
+    /// Who uses the account (<see cref="AccountKinds"/>): a person, or a program an administrator operates it
+    /// for, which signs in by ticket only. Set when the account is made and never changed.
+    /// </summary>
+    public string AccountKind { get; set; } = AccountKinds.Person;
+
     /// <summary>When the account was made.</summary>
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>The kinds of account: who uses it.</summary>
+public static class AccountKinds
+{
+    /// <summary>A person: any way in may be added once they have signed in.</summary>
+    public const string Person = "person";
+
+    /// <summary>A program an administrator operates the account for: it signs in by ticket and no other way.</summary>
+    public const string Automation = "automation";
 }

@@ -37,5 +37,6 @@ internal static class CapabilitiesEndpoint
             ["webhooks"] = false,
             ["client_provider_apps"] = false,
             ["ciba"] = false,
+            ["administrator_created_accounts"] = true,
         }));
 }

@@ -23,7 +23,7 @@ public sealed class MemoryFlowStore(TimeProvider time) : IFlowStore
 
     private readonly ConcurrentDictionary<string, Entry> _flows = new();
 
-    public Flow Open(FlowKind kind, string clientId, string clientName, IReadOnlyList<string> requestedScope, string continueTo, FlowHints hints, string? subject = null, string? rejectTo = null)
+    public Flow Open(FlowKind kind, string clientId, string clientName, IReadOnlyList<string> requestedScope, string continueTo, FlowHints hints, string? subject = null, string? rejectTo = null, string? browser = null)
     {
         Forget();
         var flow = new Flow(
@@ -37,7 +37,8 @@ public sealed class MemoryFlowStore(TimeProvider time) : IFlowStore
             time.GetUtcNow(),
             time.GetUtcNow().Add(Lifetime),
             subject,
-            rejectTo);
+            rejectTo,
+            browser);
         _flows[flow.Id] = new Entry(flow, Completed: false);
         return flow;
     }
