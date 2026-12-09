@@ -171,6 +171,15 @@ builder.Services.AddOpenIddict()
         options.RemoveEventHandler(OpenIddict.Server.OpenIddictServerHandlers.Exchange.ValidateAudienceParameter.Descriptor);
         options.RemoveEventHandler(OpenIddict.Server.OpenIddictServerHandlers.Exchange.ValidateAudiences.Descriptor);
 
+        // The same list is what a request may name with `resource` (RFC 8707): the authorization and token endpoints
+        // hold a request to it (ResourceIndicators), and answer a malformed indicator as RFC 8707 does, with
+        // invalid_target at the application — not with OpenIddict's server-wide list of resources, its per-application
+        // permissions or its invalid_request on the server's own error page.
+        options.DisableResourceValidation();
+        options.IgnoreResourcePermissions();
+        options.RemoveEventHandler(OpenIddict.Server.OpenIddictServerHandlers.Authentication.ValidateResourceParameter.Descriptor);
+        options.RemoveEventHandler(OpenIddict.Server.OpenIddictServerHandlers.Exchange.ValidateResourceParameter.Descriptor);
+
         // The contract's `aud` is a list even when it names one resource server.
         options.Configure(server => server.JsonWebTokenHandler = new AudienceAsListTokenHandler());
 

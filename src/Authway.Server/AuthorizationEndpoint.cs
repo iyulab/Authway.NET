@@ -47,6 +47,14 @@ internal static class AuthorizationEndpoint
             return Refuse(Errors.UnauthorizedClient, "This application is turned off.");
         }
 
+        // A resource server the application may not name is refused before anyone is asked to sign in; the ones it
+        // names are what the grant, and every token of it, is for.
+        var named = request.GetResources();
+        if (ResourceIndicators.Refusal(named, await TokenEndpoint.AudienceOfAsync(applications, application)) is { } refusal)
+        {
+            return Refuse(Errors.InvalidTarget, refusal);
+        }
+
         var session = await context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var authenticatedAt = AuthTime.Of(session);
 
@@ -142,7 +150,7 @@ internal static class AuthorizationEndpoint
             return Results.Redirect($"{ConsentScreen}?flow={Uri.EscapeDataString(ask.Id)}");
         }
 
-        var identity = Identities.Of(user, consent.Scopes, authenticatedAt!.Value, method: byTicket is null ? AuthTime.MethodOf(session) : Identities.ByTicket);
+        var identity = Identities.Of(user, consent.Scopes, authenticatedAt!.Value, named.Length > 0 ? named.Distinct(StringComparer.Ordinal) : null, byTicket is null ? AuthTime.MethodOf(session) : Identities.ByTicket);
         identity.SetAuthorizationId(consent.AuthorizationId);
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }

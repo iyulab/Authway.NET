@@ -77,7 +77,25 @@ internal static class TokenEndpoint
                 [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
         }
 
-        var identity = Identities.Of(user, principal.GetScopes(), signedInAt, application is null ? null : await AudienceOfAsync(applications, application), MethodOf(principal));
+        // The resource servers of the grant: those the authorization request named, or, when it named none, those the
+        // application is registered for — and of those, the ones it still is. The authorization server cannot narrow a
+        // grant here: a request that names other resource servers than the grant's is refused, not answered with a
+        // token for others.
+        List<string>? grant = null;
+        if (application is not null)
+        {
+            var registered = await AudienceOfAsync(applications, application);
+            var held = principal.GetResources();
+            grant = held.Length > 0 ? [.. held.Where(r => registered.Contains(r, StringComparer.Ordinal))] : registered;
+            var named = request.GetResources();
+            if (named.Length > 0
+                && (ResourceIndicators.Refusal(named, registered) ?? (ResourceIndicators.Same(named, grant) ? null : ResourceIndicators.NotTheGrants)) is { } refusal)
+            {
+                return InvalidTarget(refusal);
+            }
+        }
+
+        var identity = Identities.Of(user, principal.GetScopes(), signedInAt, grant, MethodOf(principal));
         if (principal.GetAuthorizationId() is { } authorization)
         {
             identity.SetAuthorizationId(authorization);
@@ -112,8 +130,18 @@ internal static class TokenEndpoint
         }
     }
 
+    /// <summary>A refusal of the resource servers a token request names (RFC 8707 <c>invalid_target</c>).</summary>
+    private static IResult InvalidTarget(string description) =>
+        Results.Forbid(
+            new AuthenticationProperties(new Dictionary<string, string?>
+            {
+                [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidTarget,
+                [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = description,
+            }),
+            [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+
     /// <summary>The resource servers an application is registered for (its <c>audience</c>); none for an application registered for none.</summary>
-    private static async Task<List<string>> AudienceOfAsync(IOpenIddictApplicationManager applications, object application)
+    internal static async Task<List<string>> AudienceOfAsync(IOpenIddictApplicationManager applications, object application)
     {
         var properties = await applications.GetPropertiesAsync(application);
         return properties.TryGetValue("audience", out var audience) && audience.ValueKind == System.Text.Json.JsonValueKind.Array
@@ -171,7 +199,20 @@ internal static class TokenEndpoint
         // The scopes granted: the ones asked for, or, when the request names none, those the application is registered for.
         var requested = request.GetScopes();
         identity.SetScopes(requested.Length > 0 ? requested : await ScopesOfAsync(applications, application));
-        identity.SetResources(string.IsNullOrEmpty(named) ? registered : [named]);
+        // A client names resource servers with `resource` as it does with `audience`; the token is for those.
+        var resources = request.GetResources();
+        if (ResourceIndicators.Refusal(resources, registered) is { } refusal)
+        {
+            return InvalidTarget(refusal);
+        }
+
+        List<string> targets = [.. resources.Distinct(StringComparer.Ordinal)];
+        if (!string.IsNullOrEmpty(named) && !targets.Contains(named, StringComparer.Ordinal))
+        {
+            targets.Add(named);
+        }
+
+        identity.SetResources(targets.Count > 0 ? targets : registered);
         identity.SetDestinations(static _ => [Destinations.AccessToken]);
 
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
