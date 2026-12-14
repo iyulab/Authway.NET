@@ -22,6 +22,7 @@ internal static partial class InvitationEndpoints
 {
     private const int MostPerPage = 100;
     private const int DefaultPerPage = 20;
+    private const int MessageLimit = 1000;
 
     /// <summary>How long a link works.</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(7);
@@ -110,6 +111,12 @@ internal static partial class InvitationEndpoints
         if (badLocale is not null)
         {
             return badLocale;
+        }
+
+        // The inviter's own words go into a mail sent in the deployment's name.
+        if (String(body.Value, "message") is { Length: > MessageLimit })
+        {
+            return Refuse("invalid_request", $"message must be at most {MessageLimit} characters", "message");
         }
 
         var clientId = String(body.Value, "client_id");
