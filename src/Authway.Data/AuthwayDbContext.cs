@@ -14,8 +14,13 @@ namespace Authway.Data;
 /// the context is configured.
 /// </summary>
 public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
-    : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options), IDataProtectionKeyContext
+    : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid, IdentityUserClaim<Guid>, IdentityUserRole<Guid>,
+        IdentityUserLogin<Guid>, IdentityRoleClaim<Guid>, IdentityUserToken<Guid>, UserPasskey>(options),
+      IDataProtectionKeyContext
 {
+    /// <summary>The passkeys accounts sign in with.</summary>
+    public DbSet<UserPasskey> Passkeys => Set<UserPasskey>();
+
     /// <summary>The keys ASP.NET Core's data protection keeps its secrets under.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -51,6 +56,19 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
         builder.Entity<IdentityUserLogin<Guid>>().ToTable("user_logins");
         builder.Entity<IdentityUserToken<Guid>>().ToTable("user_tokens");
         builder.Entity<IdentityRoleClaim<Guid>>().ToTable("role_claims");
+        // Identity maps its passkey table only under its third schema, which the options choose and which
+        // would change other tables too; the model here is fixed, so the passkey table is mapped as that
+        // schema maps it (the credential id is the key, what the device reported is one JSON value).
+        builder.Entity<UserPasskey>(passkey =>
+        {
+            passkey.ToTable("user_passkeys");
+            passkey.HasKey(p => p.CredentialId);
+            passkey.Property(p => p.CredentialId).HasMaxLength(1024);
+            passkey.HasAlternateKey(p => p.Id);
+            passkey.ComplexProperty(p => p.Data).ToJson();
+            passkey.HasOne<ApplicationUser>().WithMany().HasForeignKey(p => p.UserId).IsRequired();
+            passkey.HasIndex(p => p.UserId);
+        });
         builder.Entity<DataProtectionKey>().ToTable("data_protection_keys");
 
         builder.Entity<Invitation>(invitation =>
