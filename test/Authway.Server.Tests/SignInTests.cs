@@ -331,13 +331,13 @@ public abstract partial class ServerTests
         return (application, address);
     }
 
-    private static string AuthorizeUrl(string clientId, string challenge, string? prompt = null, string? loginHint = null, string? locales = null, string? maxAge = null, string scope = "openid email profile offline_access")
+    private static string AuthorizeUrl(string clientId, string challenge, string? prompt = null, string? loginHint = null, string? locales = null, string? maxAge = null, string scope = "openid email profile offline_access", string redirectUri = Callback)
     {
         var query = new Dictionary<string, string?>
         {
             ["client_id"] = clientId,
             ["response_type"] = "code",
-            ["redirect_uri"] = Callback,
+            ["redirect_uri"] = redirectUri,
             ["scope"] = scope,
             ["state"] = "state-123",
             ["code_challenge"] = challenge,
@@ -351,17 +351,17 @@ public abstract partial class ServerTests
     }
 
     /// <summary>The application sends the browser to the authorization endpoint; the flow id it is sent on to comes back.</summary>
-    private static async Task<string> StartAsync(HttpClient browser, string clientId, string challenge, string scope = "openid email profile offline_access")
+    private static async Task<string> StartAsync(HttpClient browser, string clientId, string challenge, string scope = "openid email profile offline_access", string redirectUri = Callback)
     {
-        var start = await browser.GetAsync(new Uri(AuthorizeUrl(clientId, challenge, scope: scope), UriKind.Relative));
+        var start = await browser.GetAsync(new Uri(AuthorizeUrl(clientId, challenge, scope: scope, redirectUri: redirectUri), UriKind.Relative));
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         var location = start.Headers.Location!.OriginalString;
         return HttpUtility.ParseQueryString(location[(location.IndexOf('?') + 1)..])["flow"]!;
     }
 
-    private static async Task<string> SignInAndGetCodeAsync(HttpClient browser, string clientId, string address, Pkce pkce, string scope = "openid email profile offline_access")
+    private static async Task<string> SignInAndGetCodeAsync(HttpClient browser, string clientId, string address, Pkce pkce, string scope = "openid email profile offline_access", string redirectUri = Callback)
     {
-        var flow = await StartAsync(browser, clientId, pkce.Challenge, scope);
+        var flow = await StartAsync(browser, clientId, pkce.Challenge, scope, redirectUri);
         var signedIn = await browser.PostAsJsonAsync(new Uri($"/api/v1/login-flows/{flow}/password", UriKind.Relative), new { email = address, password = Password });
         Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
         using var next = JsonDocument.Parse(await signedIn.Content.ReadAsStringAsync());
@@ -370,13 +370,13 @@ public abstract partial class ServerTests
         return HttpUtility.ParseQueryString(back.Headers.Location!.Query)["code"]!;
     }
 
-    private Task<(HttpStatusCode Status, JsonElement Body)> ExchangeAsync(string clientId, string code, string verifier) =>
+    private Task<(HttpStatusCode Status, JsonElement Body)> ExchangeAsync(string clientId, string code, string verifier, string redirectUri = Callback) =>
         TokenAsync(new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code",
             ["client_id"] = clientId,
             ["code"] = code,
-            ["redirect_uri"] = Callback,
+            ["redirect_uri"] = redirectUri,
             ["code_verifier"] = verifier,
         });
 

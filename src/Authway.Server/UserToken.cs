@@ -30,6 +30,31 @@ internal static class UserToken
         return (user, result.Principal);
     }
 
+    /// <summary>
+    /// The person the token is of, when it was issued to the account screen — the one application that changes how an
+    /// account signs in. A token of any other application, the person's included, is refused: an application a person
+    /// signed in to does not add a way into their account.
+    /// </summary>
+    public static async Task<(ApplicationUser? User, ClaimsPrincipal? Principal, IResult? Refusal)> AuthenticateAccountScreenAsync(
+        HttpContext context, UserManager<ApplicationUser> users, IOpenIddictApplicationManager applications)
+    {
+        var (user, principal) = await AuthenticateAsync(context, users);
+        if (user is null)
+        {
+            return (null, null, Unauthorized());
+        }
+
+        var clientId = principal!.GetClaim(Claims.ClientId) ?? principal!.GetPresenters().FirstOrDefault();
+        if (clientId is null || await applications.FindByClientIdAsync(clientId) is not { } application
+            || !await applications.IsAccountScreenAsync(application))
+        {
+            return (null, null, Problems.Refuse(StatusCodes.Status403Forbidden, "account_application_required",
+                "This is done on the account screen, with a token issued to it."));
+        }
+
+        return (user, principal, null);
+    }
+
     public static IResult Unauthorized() =>
         Problems.Refuse(StatusCodes.Status401Unauthorized, "unauthorized", "A person's access token is required.");
 }

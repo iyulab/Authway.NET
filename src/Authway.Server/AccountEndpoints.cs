@@ -18,6 +18,65 @@ internal static class AccountEndpoints
     {
         app.MapGet("/api/v1/profile/me", ProfileAsync);
         app.MapPost("/api/v1/users/password", ChangePasswordAsync).RequireRateLimiting(SignInLimit.Policy);
+        app.MapGet("/api/v1/account-entry", AccountEntryAsync);
+        app.MapGet("/api/v1/users/mfa/status", SecondFactorStatusAsync);
+    }
+
+    /// <summary>
+    /// How the account screen signs a person in when an application links to it: the account screen's client
+    /// (registered the first time it is asked for) and the application that linked, by name.
+    /// </summary>
+    private static async Task<IResult> AccountEntryAsync(HttpContext context, IConfiguration configuration, IHostEnvironment environment, IOpenIddictApplicationManager applications)
+    {
+        if (context.Request.Query["client_id"].ToString().Trim() is not { Length: > 0 } clientId)
+        {
+            return Problems.Refuse(StatusCodes.Status400BadRequest, "invalid_request", "client_id is required.", field: "client_id");
+        }
+
+        if (await applications.FindByClientIdAsync(clientId) is not { } linking || !await applications.IsOnAsync(linking)
+            || await applications.IsSystemAsync(linking))
+        {
+            return Problems.Refuse(StatusCodes.Status404NotFound, "unknown_client", "There is no such application.");
+        }
+
+        // The account screen's client takes its redirect address from the configured screens' address, never from the
+        // request: anyone may call here, with a Host header of their choosing, and a redirect address taken from it
+        // would send the account screen's codes to them. Outside development the address has to be configured; in
+        // development the server's own address registers the client once and never changes it.
+        object account;
+        string ui;
+        if (configuration["Authway:Ui:BaseUrl"] is { Length: > 0 } configured)
+        {
+            ui = configured.TrimEnd('/');
+            account = await ClientEndpoints.EnsureAccountClientAsync(applications, ui, update: true);
+        }
+        else if (environment.IsDevelopment())
+        {
+            account = await ClientEndpoints.EnsureAccountClientAsync(applications, BootstrapConfig.Origin(context), update: false);
+            ui = (await applications.GetRedirectUrisAsync(account)).Single().Replace("/account/callback", string.Empty, StringComparison.Ordinal);
+        }
+        else
+        {
+            return Problems.Refuse(StatusCodes.Status503ServiceUnavailable, "account_unavailable",
+                "The account screen is not available: the screens' address (Authway:Ui:BaseUrl) is not configured.");
+        }
+
+        var properties = await applications.GetPropertiesAsync(linking);
+        var clientUri = properties.TryGetValue("client_uri", out var uri) && uri.ValueKind == System.Text.Json.JsonValueKind.String ? uri.GetString() : string.Empty;
+        return Results.Json(new
+        {
+            client_id = await applications.GetClientIdAsync(account),
+            redirect_uri = ui + "/account/callback",
+            scope = "openid email profile",
+            app = new { name = await applications.GetDisplayNameAsync(linking) ?? clientId, client_uri = clientUri },
+        });
+    }
+
+    /// <summary>This installation offers no second factor: every account has none. The account screen reads it first.</summary>
+    private static async Task<IResult> SecondFactorStatusAsync(HttpContext context, UserManager<ApplicationUser> users)
+    {
+        var (user, _) = await UserToken.AuthenticateAsync(context, users);
+        return user is null ? UserToken.Unauthorized() : Results.Json(new { enabled = false, recovery_codes_left = 0 });
     }
 
     private static async Task<IResult> ProfileAsync(HttpContext context, UserManager<ApplicationUser> users)

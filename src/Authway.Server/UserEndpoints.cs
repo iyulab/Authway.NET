@@ -141,6 +141,12 @@ internal static class UserEndpoints
             return Refuse("invalid_request", "There is no such application, or it is turned off.", "client_id");
         }
 
+        // The account screen adds ways in: a ticket is for the installation's applications.
+        if (await applications.IsSystemAsync(application))
+        {
+            return Problems.Refuse(StatusCodes.Status400BadRequest, "invalid_client", "Tickets are not issued for the account screen.", field: "client_id");
+        }
+
         if (user!.Suspended)
         {
             return Problems.Refuse(StatusCodes.Status403Forbidden, "account_suspended", "This account has been suspended.");

@@ -149,7 +149,7 @@ internal static class ClientEndpoints
         }
 
         clientId = string.IsNullOrEmpty(clientId) ? "c-" + WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(12)) : clientId;
-        if (await applications.FindByClientIdAsync(clientId) is not null)
+        if (clientId == Clients.AccountClientId || await applications.FindByClientIdAsync(clientId) is not null)
         {
             return Problems.Refuse(StatusCodes.Status409Conflict, "client_id_taken", "That client_id is already registered.", field: "client_id");
         }
@@ -187,7 +187,7 @@ internal static class ClientEndpoints
         IOpenIddictTokenManager tokens,
         AuditTrail audit)
     {
-        var (application, notFound) = await FindAsync(applications, id);
+        var (application, notFound) = await FindChangeableAsync(applications, id);
         if (notFound is not null)
         {
             return notFound;
@@ -248,7 +248,7 @@ internal static class ClientEndpoints
 
     private static async Task<IResult> DeleteAsync(string id, HttpContext context, IOpenIddictApplicationManager applications, AuditTrail audit)
     {
-        var (application, notFound) = await FindAsync(applications, id);
+        var (application, notFound) = await FindChangeableAsync(applications, id);
         if (notFound is not null)
         {
             return notFound;
@@ -261,7 +261,7 @@ internal static class ClientEndpoints
 
     private static async Task<IResult> RegenerateSecretAsync(string id, IOpenIddictApplicationManager applications)
     {
-        var (application, notFound) = await FindAsync(applications, id);
+        var (application, notFound) = await FindChangeableAsync(applications, id);
         if (notFound is not null)
         {
             return notFound;
@@ -291,6 +291,85 @@ internal static class ClientEndpoints
     }
 
     // ---- this resource ------------------------------------------------------------------
+
+    /// <summary>As <see cref="FindAsync"/>, for a change: the account screen's client is Authway's own and is not changed or deleted.</summary>
+    private static async Task<(object? Application, IResult? Refusal)> FindChangeableAsync(IOpenIddictApplicationManager applications, string id)
+    {
+        var (application, refusal) = await FindAsync(applications, id);
+        if (application is not null && await Clients.IsSystemAsync(applications, application))
+        {
+            return (null, Problems.Refuse(StatusCodes.Status409Conflict, "system_client", "This application is part of Authway and cannot be changed or deleted."));
+        }
+
+        return (application, refusal);
+    }
+
+    /// <summary>
+    /// The account screen's client — where a person manages how they sign in — registered the first time it is asked
+    /// for and kept at the screens' address: public, with PKCE, the code flow only, no consent screen, every sign-in
+    /// method. Its client id is reserved, so no administrator registers another under it.
+    /// </summary>
+    /// <param name="update">Whether an existing client is brought to <paramref name="uiAddress"/> — only when the address is configured, never one a request named.</param>
+    internal static async Task<object> EnsureAccountClientAsync(IOpenIddictApplicationManager applications, string uiAddress, bool update)
+    {
+        var spec = new ClientSpec
+        {
+            Name = "Account",
+            Public = true,
+            SkipConsent = true,
+            SkipLogoutConsent = true,
+            RedirectUris = [uiAddress + "/account/callback"],
+            PostLogoutRedirectUris = [uiAddress + "/account"],
+            AllowedOrigins = [new Uri(uiAddress).GetLeftPart(UriPartial.Authority)],
+            GrantTypes = [GrantTypesOf.AuthorizationCode],
+            Scopes = ["openid", "email", "profile"],
+            SignInMethods = [.. SignInMethods],
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+        var existing = await applications.FindByClientIdAsync(Clients.AccountClientId);
+        if (existing is not null && !await Clients.IsSystemAsync(applications, existing))
+        {
+            throw new InvalidOperationException($"A client registered as {Clients.AccountClientId} is not the account screen's.");
+        }
+
+        var descriptor = new OpenIddictApplicationDescriptor { ClientId = Clients.AccountClientId };
+        if (existing is not null)
+        {
+            await applications.PopulateAsync(descriptor, existing);
+            var current = ClientSpec.From(descriptor);
+            if (!update || (current.RedirectUris.SequenceEqual(spec.RedirectUris) && current.SignInMethods.SequenceEqual(spec.SignInMethods)))
+            {
+                return existing;
+            }
+
+            spec.CreatedAt = current.CreatedAt;
+        }
+
+        spec.WriteTo(descriptor);
+        descriptor.Properties[Clients.SystemKindProperty] = JsonSerializer.SerializeToElement(Clients.AccountSystemKind);
+        if (existing is null)
+        {
+            try
+            {
+                return await applications.CreateAsync(descriptor);
+            }
+            catch (Exception)
+            {
+                // Two first requests at once: the other one registered it.
+                var raced = await applications.FindByClientIdAsync(Clients.AccountClientId);
+                if (raced is null)
+                {
+                    throw;
+                }
+
+                return raced;
+            }
+        }
+
+        await applications.UpdateAsync(existing, descriptor);
+        return existing;
+    }
 
     private static async Task<(object? Application, IResult? Refusal)> FindAsync(IOpenIddictApplicationManager applications, string id)
     {
@@ -635,7 +714,7 @@ internal static class ClientEndpoints
             ["name"] = spec.Name,
             ["description"] = spec.Description,
             ["public"] = spec.Public,
-            ["system"] = false,
+            ["system"] = descriptor.Properties.ContainsKey(Clients.SystemKindProperty),
             ["redirect_uris"] = spec.RedirectUris,
             ["post_logout_redirect_uris"] = spec.PostLogoutRedirectUris,
             ["allowed_origins"] = spec.AllowedOrigins,
