@@ -86,17 +86,29 @@ internal static class TokenEndpoint
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
-    /// <summary>How the person signed in, as the code or the refresh token says: it stays what it was.</summary>
+    /// <summary>
+    /// How the person signed in, as the code or the refresh token says: it stays what it was. A code or a refresh
+    /// token comes back with each method as a claim of its own; a value that is still the whole list is read too.
+    /// </summary>
     private static string MethodOf(ClaimsPrincipal principal)
     {
-        var amr = principal.GetClaim(Claims.AuthenticationMethodReference);
-        try
+        var methods = principal.GetClaims(Claims.AuthenticationMethodReference).SelectMany(Methods).ToArray();
+        return methods.Length > 0 ? string.Join(' ', methods) : Identities.ByPassword;
+
+        static IEnumerable<string> Methods(string value)
         {
-            return amr is not null && System.Text.Json.JsonSerializer.Deserialize<string[]>(amr) is [{ } first, ..] ? first : Identities.ByPassword;
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return amr ?? Identities.ByPassword;
+            if (value.StartsWith('['))
+            {
+                try
+                {
+                    return System.Text.Json.JsonSerializer.Deserialize<string[]>(value) ?? [];
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                }
+            }
+
+            return [value];
         }
     }
 

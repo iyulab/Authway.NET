@@ -2,8 +2,8 @@ namespace Authway.Server;
 
 /// <summary>
 /// What this installation offers (the contract's <c>capabilities</c>), so that the screens show only
-/// what works here. This server is one tenant, signs people in by password and has none of the
-/// extras the contract lists, and says so: the document is the same one every implementation
+/// what works here. This server is one tenant, signs people in by password or passkey and has none of
+/// the other extras the contract lists, and says so: the document is the same one every implementation
 /// answers, with its own values.
 /// </summary>
 internal static class CapabilitiesEndpoint
@@ -16,7 +16,7 @@ internal static class CapabilitiesEndpoint
 
     private static readonly string[] SignupModes = [InviteOnlySignup];
 
-    public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", () => Results.Json(
+    public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", (HttpContext context, Passkeys.RelyingParty relyingParty) => Results.Json(
         new Dictionary<string, object>
         {
             ["multi_tenant"] = false,
@@ -32,7 +32,8 @@ internal static class CapabilitiesEndpoint
             ["terms_acceptance"] = false,
             ["token_exchange"] = false,
             ["approval_requests"] = false,
-            ["passkeys"] = false,
+            // Where the screens' host can be a relying party (a domain name, not an IP address).
+            ["passkeys"] = relyingParty.Of(context) is not null,
             ["breached_password_check"] = false,
             ["webhooks"] = false,
             ["client_provider_apps"] = false,

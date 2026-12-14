@@ -44,7 +44,7 @@ public abstract partial class ServerTests
         Assert.Equal(flow, form.GetProperty("flow").GetString());
         Assert.Equal("Application under test", form.GetProperty("client_name").GetString());
         Assert.Equal(application, form.GetProperty("client").GetProperty("client_id").GetString());
-        Assert.Equal("email", form.GetProperty("client").GetProperty("sign_in_methods").EnumerateArray().Select(m => m.GetString()).Single());
+        Assert.Equal(["email", "passkey"], form.GetProperty("client").GetProperty("sign_in_methods").EnumerateArray().Select(m => m.GetString()!).ToArray());
         Assert.Contains("openid", form.GetProperty("requested_scope").EnumerateArray().Select(s => s.GetString()));
         var hints = form.GetProperty("hints");
         Assert.Equal("person@example.test", hints.GetProperty("login_hint").GetString());

@@ -18,6 +18,8 @@ public abstract partial class ServerTests
 {
     private static readonly Uri OwnPasskeys = new("/api/v1/users/passkeys", UriKind.Relative);
 
+    private static readonly string[] PasskeysOnly = ["passkey"];
+
     private static UserPasskeyInfo AStoredPasskey(byte[] credentialId) =>
         new(credentialId, [2, 4], DateTimeOffset.UtcNow, 0, null, true, false, false, [1], [1]) { Name = "Stored" };
 
@@ -179,5 +181,58 @@ public abstract partial class ServerTests
         }
 
         Assert.Fail($"{action} was not recorded for {accountId}.");
+    }
+
+    [Fact]
+    public async Task Passkeys_AreOfferedWhereThePasswordFormIs_AndASignInNamesNoOne()
+    {
+        var (application, _) = await RegisterApplicationAndPersonAsync();
+        var browser = server.CreateClient(followRedirects: false);
+        var flow = await StartAsync(browser, application, Pkce.New().Challenge);
+
+        var screen = await BodyOfAsync(await browser.GetAsync(new Uri($"/api/v1/login-flows/{flow}", UriKind.Relative)));
+        Assert.Equal(["email", "passkey"], screen.GetProperty("client").GetProperty("sign_in_methods").EnumerateArray().Select(m => m.GetString()!).ToArray());
+
+        var begun = await BodyOfAsync(await browser.PostAsync(new Uri($"/api/v1/login-flows/{flow}/passkey/begin", UriKind.Relative), null));
+        var options = begun.GetProperty("options");
+        Assert.Equal("localhost", options.GetProperty("rpId").GetString());
+        Assert.Equal("required", options.GetProperty("userVerification").GetString());
+        Assert.Empty(options.TryGetProperty("allowCredentials", out var named) ? named.EnumerateArray() : default);
+    }
+
+    [Fact]
+    public async Task Passkeys_ASignInCeremonyIsTakenOnceAndForItsFlow_AndEveryWrongAnswerGetsOneRefusal()
+    {
+        var (application, _) = await RegisterApplicationAndPersonAsync();
+        var browser = server.CreateClient(followRedirects: false);
+        var one = await StartAsync(browser, application, Pkce.New().Challenge);
+        var other = await StartAsync(browser, application, Pkce.New().Challenge);
+        Uri Finish(string flow) => new($"/api/v1/login-flows/{flow}/passkey/finish", UriKind.Relative);
+
+        var begun = await BodyOfAsync(await browser.PostAsync(new Uri($"/api/v1/login-flows/{one}/passkey/begin", UriKind.Relative), null));
+        var answer = new { ceremony_id = begun.GetProperty("ceremony_id").GetString(), credential = new { id = "AAAA", type = "public-key", response = new { } } };
+        await AssertRefusedAsync(await browser.PostAsJsonAsync(Finish(other), answer), HttpStatusCode.BadRequest, "ceremony_expired");
+        await AssertRefusedAsync(await browser.PostAsJsonAsync(Finish(one), answer), HttpStatusCode.BadRequest, "ceremony_expired");
+
+        begun = await BodyOfAsync(await browser.PostAsync(new Uri($"/api/v1/login-flows/{one}/passkey/begin", UriKind.Relative), null));
+        answer = answer with { ceremony_id = begun.GetProperty("ceremony_id").GetString() };
+        await AssertRefusedAsync(await browser.PostAsJsonAsync(Finish(one), answer), HttpStatusCode.Unauthorized, "passkey_rejected");
+    }
+
+    [Fact]
+    public async Task Passkeys_AClientThatNamesOnlyPasskeys_HasNoPasswordForm()
+    {
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var admin = AdminClient(AdminKey);
+        var updated = await admin.PutAsJsonAsync(new Uri($"/api/v1/clients/{await ApplicationIdAsync(application)}", UriKind.Relative),
+            new { enabled_auth_providers = PasskeysOnly, allowed_origins = AppOrigin });
+        Assert.True(updated.StatusCode == HttpStatusCode.OK, await updated.Content.ReadAsStringAsync());
+
+        var browser = server.CreateClient(followRedirects: false);
+        var flow = await StartAsync(browser, application, Pkce.New().Challenge);
+        var screen = await BodyOfAsync(await browser.GetAsync(new Uri($"/api/v1/login-flows/{flow}", UriKind.Relative)));
+        Assert.Equal(["passkey"], screen.GetProperty("client").GetProperty("sign_in_methods").EnumerateArray().Select(m => m.GetString()!).ToArray());
+        await AssertRefusedAsync(await browser.PostAsJsonAsync(new Uri($"/api/v1/login-flows/{flow}/password", UriKind.Relative), new { email = address, password = Password }),
+            HttpStatusCode.Forbidden, "sign_in_method_not_allowed");
     }
 }

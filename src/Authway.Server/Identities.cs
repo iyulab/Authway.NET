@@ -24,6 +24,12 @@ internal static class Identities
     public const string ByTicket = "ticket";
 
     /// <summary>
+    /// How a person signs in with a passkey, as <c>amr</c> names it: a key their device holds (<c>hwk</c>) that the
+    /// device unlocked only for them, so two factors at once (<c>mfa</c>). Methods are kept separated by spaces.
+    /// </summary>
+    public const string ByPasskey = "hwk mfa";
+
+    /// <summary>
     /// The identity a code, and the tokens it is exchanged for, are issued
     /// for. The access token says who and how to reach them; the ID token says
     /// what the application asked about them (<c>email</c>, <c>profile</c>).
@@ -37,7 +43,8 @@ internal static class Identities
         identity.SetClaim(Claims.Name, user.DisplayName ?? user.Email);
         identity.SetClaim(TenantId, AdminEndpoints.DefaultTenantId.ToString());
         // How the person signed in, as a list — the form the claim has in the contract even with one entry.
-        identity.AddClaim(new Claim(Claims.AuthenticationMethodReference, JsonSerializer.Serialize(new[] { method }), "JSON_ARRAY"));
+        identity.AddClaim(new Claim(Claims.AuthenticationMethodReference,
+            JsonSerializer.Serialize(method.Split(' ', StringSplitOptions.RemoveEmptyEntries)), "JSON_ARRAY"));
         if (user.AccountKind == AccountKinds.Automation)
         {
             // A resource server reads it at the top level of the access token, as the ID token has it.

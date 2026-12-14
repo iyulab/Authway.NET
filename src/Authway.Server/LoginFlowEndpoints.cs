@@ -12,13 +12,13 @@ namespace Authway.Server;
 /// screen knows a flow only by its opaque id: it asks what to show, and hands
 /// the person's answer back to the same flow.
 /// </summary>
-internal static class LoginFlowEndpoints
+internal static partial class LoginFlowEndpoints
 {
     /// <summary>The password form, named as the contract's <c>sign_in_methods</c> names it.</summary>
     public const string PasswordMethod = "email";
 
-    /// <summary>What this server can offer a person for signing in: the password form so far.</summary>
-    private static readonly string[] SignInMethods = [PasswordMethod];
+    /// <summary>Signing in with a passkey, named as the contract's <c>sign_in_methods</c> names it.</summary>
+    public const string PasskeyMethod = "passkey";
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -27,7 +27,36 @@ internal static class LoginFlowEndpoints
         flows.MapGet("/{flow}/social/{provider}", SocialAsync);
         flows.MapPost("/{flow}/password", SubmitPasswordAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
         flows.MapPost("/{flow}/ticket", SubmitTicketAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
+        flows.MapPost("/{flow}/passkey/begin", BeginPasskeyAsync).RefuseCrossSite();
+        flows.MapPost("/{flow}/passkey/finish", FinishPasskeyAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
     }
+
+    /// <summary>
+    /// What the sign-in screen offers for a client: the password form where the client lets people use it, and passkeys
+    /// where they are set up and the client lets people use the password form or names them.
+    /// </summary>
+    private static async Task<List<string>> SignInMethodsAsync(HttpContext context, IOpenIddictApplicationManager applications, string clientId)
+    {
+        var allowed = await applications.FindByClientIdAsync(clientId) is { } application
+            ? await ClientEndpoints.SignInMethodsOfAsync(applications, application)
+            : [PasswordMethod];
+        var methods = new List<string>();
+        if (allowed.Contains(PasswordMethod))
+        {
+            methods.Add(PasswordMethod);
+        }
+
+        if ((allowed.Contains(PasswordMethod) || allowed.Contains(PasskeyMethod))
+            && context.RequestServices.GetRequiredService<Passkeys.RelyingParty>().Of(context) is not null)
+        {
+            methods.Add(PasskeyMethod);
+        }
+
+        return methods;
+    }
+
+    private static IResult SignInMethodNotAllowed() =>
+        Problems.Refuse(StatusCodes.Status403Forbidden, "sign_in_method_not_allowed", "This sign-in method is not available for this application.");
 
     private static async Task<IResult> GetAsync(string flow, HttpContext context, IFlowStore store, IOpenIddictApplicationManager applications)
     {
@@ -52,7 +81,7 @@ internal static class LoginFlowEndpoints
             open.ClientName,
             await ClientEndpoints.LogoOfAsync(applications, open.ClientId),
             open.RequestedScope,
-            new LoginFormClient(open.ClientId, SignInMethods),
+            new LoginFormClient(open.ClientId, await SignInMethodsAsync(context, applications, open.ClientId)),
             CapabilitiesEndpoint.InviteOnlySignup,
             HintsOf(open)), LoginFlowJson.Options);
     }
@@ -99,10 +128,16 @@ internal static class LoginFlowEndpoints
         }
 
         // A sign-in already under way when an administrator turned the application off does not get through.
-        if (await applications.FindByClientIdAsync(open!.ClientId) is { } application && !await applications.IsOnAsync(application))
+        var application = await applications.FindByClientIdAsync(open!.ClientId);
+        if (application is not null && !await applications.IsOnAsync(application))
         {
             store.Complete(flow);
             return Problems.Refuse(StatusCodes.Status403Forbidden, "unauthorized_client", "This application is turned off.");
+        }
+
+        if (application is not null && !(await ClientEndpoints.SignInMethodsOfAsync(applications, application)).Contains(PasswordMethod))
+        {
+            return SignInMethodNotAllowed();
         }
 
         if (string.IsNullOrWhiteSpace(body?.Email) || string.IsNullOrEmpty(body.Password))

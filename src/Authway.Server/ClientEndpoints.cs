@@ -22,7 +22,12 @@ internal static class ClientEndpoints
     private const int DefaultPerPage = 20;
 
     private static readonly string[] GrantTypes = [GrantTypesOf.AuthorizationCode, GrantTypesOf.RefreshToken, GrantTypesOf.ClientCredentials];
-    private static readonly string[] SignInMethods = ["email"];
+    /// <summary>
+    /// The ways a client may let people sign in here: the password form (<c>email</c>) and passkeys. A client that lets
+    /// people use the password form is offered passkeys too, where they are set up; one that names only
+    /// <c>passkey</c> has no password form.
+    /// </summary>
+    private static readonly string[] SignInMethods = [LoginFlowEndpoints.PasswordMethod, LoginFlowEndpoints.PasskeyMethod];
 
     /// <summary>Everything the contract lets a client say about signing in with another provider.</summary>
     private static readonly string[] ProviderMembers =
@@ -61,6 +66,15 @@ internal static class ClientEndpoints
 
         var properties = await applications.GetPropertiesAsync(application);
         return properties.TryGetValue("logo", out var logo) && logo.ValueKind == JsonValueKind.String && logo.GetString() is { Length: > 0 } address ? address : null;
+    }
+
+    /// <summary>The ways the client lets people sign in (<c>enabled_auth_providers</c>); the password form when it names none.</summary>
+    internal static async Task<IReadOnlyList<string>> SignInMethodsOfAsync(IOpenIddictApplicationManager applications, object application)
+    {
+        var properties = await applications.GetPropertiesAsync(application);
+        return properties.TryGetValue("enabled_auth_providers", out var methods) && methods.ValueKind == JsonValueKind.Array
+            ? [.. methods.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.String).Select(m => m.GetString()!)]
+            : [LoginFlowEndpoints.PasswordMethod];
     }
 
     /// <summary>A client changed, so the origins the clients registered are read again (see <see cref="RegisteredOrigins"/>).</summary>
