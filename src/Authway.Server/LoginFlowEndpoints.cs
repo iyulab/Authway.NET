@@ -218,7 +218,9 @@ internal static class LoginFlowEndpoints
         var user = userId is { } id ? await users.FindByIdAsync(id.ToString()) : null;
         var refused = user is null ? "not a ticket of this application"
             : user.Suspended ? "suspended"
-            : user.AccountKind == AccountKinds.Automation && !await settings.AutomationAccountsAsync() ? "accounts a program operates are not allowed"
+            : user.AccountKind == AccountKinds.Automation
+                ? (await settings.AutomationAccountsAsync() ? null : "accounts a program operates are not allowed")
+                : await WaysIn.OfItsOwnAsync(users, user) ? "the account has a way in of its own"
             : null;
         if (refused is not null)
         {

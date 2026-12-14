@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Identity;
 namespace Authway.Server.Mail;
 
 /// <summary>
-/// Tells the owner of an account when how the account signs in changes — a password changed or reset — so a
+/// Tells the owner of an account when how the account signs in changes — a password changed or reset, a passkey added or removed — so a
 /// change the owner did not make is seen, not only recorded. It is told from the audit entry of the change
 /// (<see cref="AuditTrail"/>), so a notice goes out for exactly the changes that are recorded as made.
 /// The notice names what changed, when, and what to do if the owner did not do it; it carries no link and no
@@ -20,6 +20,9 @@ internal sealed class SignInNotices(MailQueue queue, TimeProvider time)
     {
         [AuditActions.UserPasswordChanged] = "passwordChanged",
         [AuditActions.UserPasswordReset] = "passwordReset",
+        [AuditActions.UserPasskeyAdded] = "passkeyAdded",
+        [AuditActions.UserPasskeyRemoved] = "passkeyRemoved",
+        [AuditActions.UserPasskeyRevoked] = "passkeyRemoved",
     };
 
     private readonly NoticeLimit _limit = new();

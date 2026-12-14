@@ -24,6 +24,7 @@ internal static class AdminEndpoints
         ClientEndpoints.Map(admin);
         InvitationEndpoints.Map(admin);
         UserEndpoints.Map(admin);
+        Passkeys.PasskeyEndpoints.MapAdmin(admin);
         TenantEndpoints.Map(admin);
         AuditEndpoints.Map(admin);
     }

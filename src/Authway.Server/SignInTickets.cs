@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Authway.Data;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 
@@ -183,4 +184,17 @@ internal sealed class InstallationSettings(AuthwayDbContext db)
 
         await db.SaveChangesAsync();
     }
+}
+
+/// <summary>Whether a person's account can be signed in to without a ticket.</summary>
+internal static class WaysIn
+{
+    /// <summary>
+    /// A person's account has a way in of its own once it has a password, a passkey, a provider account or a proved address
+    /// (which can choose a password). Until then an administrator's ticket is how it signs in; after, a ticket is refused — issued or used —
+    /// so the administrator's key does not stay a second way into someone's account.
+    /// </summary>
+    public static async Task<bool> OfItsOwnAsync(UserManager<ApplicationUser> users, ApplicationUser user) =>
+        user.EmailConfirmed || await users.HasPasswordAsync(user) || (await users.GetPasskeysAsync(user)).Count > 0
+        || (await users.GetLoginsAsync(user)).Count > 0;
 }

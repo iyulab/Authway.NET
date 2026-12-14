@@ -74,6 +74,8 @@ builder.Services.AddAuthwayMail();
 builder.Services.AddSingleton<RegisteredOrigins>();
 builder.Services.AddSingleton<MailQueue>();
 builder.Services.AddSingleton<SignInNotices>();
+builder.Services.AddSingleton<Authway.Server.Passkeys.RelyingParty>();
+builder.Services.AddSingleton<Authway.Server.Passkeys.PasskeyCeremonies>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MailQueue>());
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
@@ -239,6 +241,7 @@ AdminEndpoints.Map(app);
 InvitationPublicEndpoints.Map(app);
 EmailEndpoints.Map(app);
 AccountEndpoints.Map(app);
+Authway.Server.Passkeys.PasskeyEndpoints.Map(app);
 SignOutEverywhere.Map(app);
 
 app.Run();

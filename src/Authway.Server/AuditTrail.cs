@@ -18,6 +18,9 @@ internal static class AuditActions
     public const string UserEmailVerified = "user.email_verified";
     public const string UserSuspended = "user.suspended";
     public const string UserSignInTicketIssued = "user.sign_in_ticket_issued";
+    public const string UserPasskeyAdded = "user.passkey_added";
+    public const string UserPasskeyRemoved = "user.passkey_removed";
+    public const string UserPasskeyRevoked = "user.passkey_revoked";
     public const string TenantUpdated = "tenant.updated";
     public const string UserReactivated = "user.reactivated";
     public const string ClientCreated = "client.created";
@@ -35,6 +38,9 @@ internal static class AuditActions
         (UserPasswordReset, "Password reset with an emailed link"),
         (UserPasswordChanged, "Password changed by the user"),
         (UserEmailVerified, "Email address verified"),
+        (UserPasskeyAdded, "Passkey registered by its owner"),
+        (UserPasskeyRemoved, "Passkey removed by its owner"),
+        (UserPasskeyRevoked, "Passkey removed by an administrator"),
         (UserSuspended, "User account suspended by an administrator"),
         (UserReactivated, "User account suspension lifted by an administrator"),
         (ClientCreated, "OAuth client created"),

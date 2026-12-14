@@ -107,7 +107,7 @@ internal static class UserEndpoints
     /// <summary>
     /// A single-use ticket that signs the account in to one application, shown once. An account a program
     /// operates may have one whenever the installation allows such accounts; a person's account only until it has
-    /// a way in of its own (a password or a proved address). A suspended account gets none.
+    /// a way in of its own (a password, a passkey or a proved address). A suspended account gets none.
     /// </summary>
     private static async Task<IResult> IssueTicketAsync(
         string id,
@@ -154,7 +154,7 @@ internal static class UserEndpoints
 
         var allowed = user.AccountKind == AccountKinds.Automation
             ? await settings.AutomationAccountsAsync()
-            : !user.EmailConfirmed && !await users.HasPasswordAsync(user);
+            : !await WaysIn.OfItsOwnAsync(users, user);
         if (!allowed)
         {
             return Problems.Refuse(StatusCodes.Status403Forbidden, "ticket_not_allowed", user.AccountKind == AccountKinds.Automation
