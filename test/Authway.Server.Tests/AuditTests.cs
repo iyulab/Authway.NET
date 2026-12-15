@@ -68,7 +68,7 @@ public abstract partial class ServerTests
         var anotherPassword = await browser.PostAsJsonAsync(path, new { email = otherAddress, password = "not-the-password" });
         Assert.Equal(await someoneElse.Content.ReadAsStringAsync(), await anotherPassword.Content.ReadAsStringAsync());
 
-        var userId = Assert.Single(await AuditEntriesAsync(admin, "action=user.login_failed&success=false&limit=1000"), e => e.GetProperty("actor_email").GetString() == address).GetProperty("actor_id").GetString()!;
+        var userId = Assert.Single(await AuditEntriesAsync(admin, "action=user.login_failed&success=false&limit=1000"), e => e.GetProperty("actor_email").GetString() == address).GetProperty("resource_id").GetString()!;
         Assert.Single(await AuditEntriesAsync(admin, $"action=user.login&actor_id={userId}"));
     }
 
@@ -105,15 +105,21 @@ public abstract partial class ServerTests
 
         var refused = Assert.Single(await AuditEntriesAsync(admin, $"action=user.login_failed&success=false&severity=warning&limit=1000"), e => e.GetProperty("actor_email").GetString() == address);
         Assert.Equal("wrong password", refused.GetProperty("error_msg").GetString());
-        var userId = refused.GetProperty("actor_id").GetString()!;
+        // Whoever typed the wrong password proved no one's identity: the refusal is made at the account, by no one.
+        Assert.Equal(JsonValueKind.Null, refused.GetProperty("actor_id").ValueKind);
+        Assert.Equal("anonymous", refused.GetProperty("actor_type").GetString());
+        var userId = refused.GetProperty("resource_id").GetString()!;
+        Assert.Equal(refused.GetProperty("id").GetString(),
+            Assert.Single(await AuditEntriesAsync(admin, $"resource_type=user&resource_id={userId}&action=user.login_failed")).GetProperty("id").GetString());
 
         var worked = Assert.Single(await AuditEntriesAsync(admin, $"action=user.login&actor_id={userId}"));
         Assert.Equal(userId, worked.GetProperty("resource_id").GetString());
         Assert.True(worked.GetProperty("success").GetBoolean());
 
-        // What the person did is theirs to read as activity; the refusal is a security event.
+        // What the person did is theirs to read as activity; the refusal, which no one proved they made, is a security event.
         var activity = await BodyOfAsync(await admin.GetAsync(AuditAt($"users/{userId}/activity")));
-        Assert.True(activity.GetProperty("logs").GetArrayLength() >= 2);
+        Assert.DoesNotContain(activity.GetProperty("logs").EnumerateArray(), e => e.GetProperty("action").GetString() == "user.login_failed");
+        Assert.Contains(activity.GetProperty("logs").EnumerateArray(), e => e.GetProperty("action").GetString() == "user.login");
         var security = await BodyOfAsync(await admin.GetAsync(AuditAt("security")));
         Assert.Contains(security.GetProperty("logs").EnumerateArray(), e => e.GetProperty("actor_email").GetString() == address);
         var summary = (await BodyOfAsync(await admin.GetAsync(AuditAt("summary")))).GetProperty("summary");

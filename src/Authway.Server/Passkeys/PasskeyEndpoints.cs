@@ -204,7 +204,7 @@ internal static partial class PasskeyEndpoints
         Problems.Refuse(StatusCodes.Status409Conflict, "passkey_already_registered", "This passkey is already registered.");
 
     /// <summary>The credential id the browser's answer names, when it names one that can be read.</summary>
-    private static byte[]? CredentialIdOf(JsonElement credential)
+    internal static byte[]? CredentialIdOf(JsonElement credential)
     {
         if (credential.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
         {

@@ -152,8 +152,7 @@ internal static partial class LoginFlowEndpoints
         {
             hasher.VerifyHashedPassword(NoAccount, NoAccountHash.Value(hasher), body.Password);
             store.Fail(flow);
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", null, success: false, severity: AuditTrail.Warning,
-                error: "unknown address", actorEmail: body.Email.Trim());
+            await audit.RefusedSignInAsync(context, null, body.Email.Trim(), "unknown address");
             return InvalidCredentials();
         }
 
@@ -163,8 +162,7 @@ internal static partial class LoginFlowEndpoints
         {
             hasher.VerifyHashedPassword(NoAccount, NoAccountHash.Value(hasher), body.Password);
             store.Fail(flow);
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user.Id.ToString(), success: false, severity: AuditTrail.Warning,
-                error: "flow of another user", actorId: user.Id, actorEmail: user.Email);
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, "flow of another user");
             return InvalidCredentials();
         }
 
@@ -172,8 +170,7 @@ internal static partial class LoginFlowEndpoints
         if (!result.Succeeded)
         {
             store.Fail(flow);
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user.Id.ToString(), success: false, severity: AuditTrail.Warning,
-                error: result.IsLockedOut ? "locked out" : "wrong password", actorId: user.Id, actorEmail: user.Email);
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, result.IsLockedOut ? "locked out" : "wrong password");
             return InvalidCredentials();
         }
 
@@ -182,16 +179,14 @@ internal static partial class LoginFlowEndpoints
         if (user.AccountKind == AccountKinds.Automation)
         {
             store.Fail(flow);
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user.Id.ToString(), success: false, severity: AuditTrail.Warning,
-                error: "password for an account a program operates", actorId: user.Id, actorEmail: user.Email);
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, "password for an account a program operates");
             return InvalidCredentials();
         }
 
         // The right password is refused for an account an administrator has suspended; a wrong one says nothing of it.
         if (user.Suspended)
         {
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user.Id.ToString(), success: false, severity: AuditTrail.Warning,
-                error: "suspended", actorId: user.Id, actorEmail: user.Email);
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, "suspended");
             return Problems.Refuse(StatusCodes.Status403Forbidden, "account_suspended", "This account has been suspended.");
         }
 
@@ -260,8 +255,7 @@ internal static partial class LoginFlowEndpoints
         if (refused is not null)
         {
             store.Fail(flow);
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user?.Id.ToString(), success: false, severity: AuditTrail.Warning,
-                error: refused, actorId: user?.Id, actorEmail: user?.Email);
+            await audit.RefusedSignInAsync(context, user?.Id, user?.Email, refused);
             return InvalidCredentials();
         }
 

@@ -114,15 +114,16 @@ internal static partial class LoginFlowEndpoints
         {
             store.Fail(flow);
             PasskeySignInRefused(loggers.CreateLogger(typeof(LoginFlowEndpoints)), refused);
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user?.Id.ToString(), success: false, severity: AuditTrail.Warning,
-                error: "passkey refused", actorId: user?.Id, actorEmail: user?.Email, details: new Dictionary<string, object?> { ["method"] = PasskeyMethod });
+            // A passkey that did not check out is still the account's it was registered to: the attempt was made there.
+            var account = user ?? (PasskeyEndpoints.CredentialIdOf(credential) is { } id ? await users.FindByPasskeyIdAsync(id) : null);
+            await audit.RefusedSignInAsync(context, account?.Id, account?.Email, "passkey refused",
+                new Dictionary<string, object?> { ["method"] = PasskeyMethod });
             return Problems.Refuse(StatusCodes.Status401Unauthorized, "passkey_rejected", "The passkey could not be verified.");
         }
 
         if (user!.Suspended)
         {
-            await audit.RecordAsync(context, AuditActions.UserLoginFailed, "user", user.Id.ToString(), success: false, severity: AuditTrail.Warning,
-                error: "suspended", actorId: user.Id, actorEmail: user.Email);
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, "suspended");
             return Problems.Refuse(StatusCodes.Status403Forbidden, "account_suspended", "This account has been suspended.");
         }
 

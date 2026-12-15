@@ -99,9 +99,10 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
         string? error = null,
         Guid? actorId = null,
         string? actorEmail = null,
-        IReadOnlyDictionary<string, object?>? details = null)
+        IReadOnlyDictionary<string, object?>? details = null,
+        string? actorType = null)
     {
-        var actorType = context?.Items[ActorItem] as string ?? (actorId is null ? "system" : "user");
+        actorType ??= context?.Items[ActorItem] as string ?? (actorId is null ? "system" : "user");
         await WriteAsync(new AuditLog
         {
             Id = Guid.NewGuid(),
@@ -128,6 +129,16 @@ internal sealed partial class AuditTrail(IServiceScopeFactory scopes, TimeProvid
             notices.Tell(action, accountId, context?.Request.Headers.AcceptLanguage.ToString());
         }
     }
+
+    /// <summary>
+    /// Records a refused sign-in. Whoever tried proved no one's identity, so the actor is anonymous;
+    /// <paramref name="account"/>, the account the attempt was made against when it led to one, is the resource —
+    /// what an administrator asks for to see the sign-ins refused at one account. <paramref name="typed"/> is the
+    /// address the attempt came with.
+    /// </summary>
+    public Task RefusedSignInAsync(HttpContext context, Guid? account, string? typed, string error, IReadOnlyDictionary<string, object?>? details = null) =>
+        RecordAsync(context, AuditActions.UserLoginFailed, "user", account?.ToString(), success: false, severity: Warning,
+            error: error, actorEmail: typed, details: details, actorType: "anonymous");
 
     private async Task WriteAsync(AuditLog entry)
     {
