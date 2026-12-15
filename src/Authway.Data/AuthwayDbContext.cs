@@ -39,6 +39,9 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
     /// <summary>What was done, by whom: the audit log.</summary>
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
+    /// <summary>The keys the authorization server signs and encrypts its tokens with.</summary>
+    public DbSet<ServerKey> ServerKeys => Set<ServerKey>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -130,6 +133,15 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
             entry.HasIndex(e => e.Action);
             entry.HasIndex(e => e.ActorId);
             entry.HasIndex(e => e.ResourceId);
+        });
+
+        builder.Entity<ServerKey>(key =>
+        {
+            key.ToTable("server_keys");
+            key.HasKey(k => k.Id);
+            key.Property(k => k.Use).HasMaxLength(8);
+            key.Property(k => k.KeyId).HasMaxLength(64);
+            key.HasIndex(k => new { k.Use, k.Generation }).IsUnique();
         });
     }
 }

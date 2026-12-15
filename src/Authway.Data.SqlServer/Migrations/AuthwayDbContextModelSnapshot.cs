@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261214125056_AddUserPasskeys";
+    public override string LastMigrationId => "20261215030155_AddServerKeys";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -286,6 +286,40 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("NormalizedEmail", "Status");
 
                 b.ToTable("invitations");
+            });
+
+        modelBuilder.Entity("Authway.Data.ServerKey", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("Generation")
+                    .HasColumnType("int");
+
+                b.Property<string>("KeyId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<string>("ProtectedKey")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("Use")
+                    .IsRequired()
+                    .HasMaxLength(8)
+                    .HasColumnType("nvarchar(8)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Use", "Generation")
+                    .IsUnique();
+
+                b.ToTable("server_keys");
             });
 
         modelBuilder.Entity("Authway.Data.Setting", b =>

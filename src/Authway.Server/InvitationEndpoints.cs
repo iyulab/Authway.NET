@@ -303,7 +303,12 @@ internal static partial class InvitationEndpoints
     {
         try
         {
-            var baseUrl = BootstrapConfig.UiAddress(context, configuration);
+            if (EmailEndpoints.LinkBase(context, configuration, context.RequestServices.GetRequiredService<IHostEnvironment>()) is not { } baseUrl)
+            {
+                EmailEndpoints.NoLinkBase(logs.CreateLogger("Authway.Mail"));
+                return false;
+            }
+
             var message = Messages.Render(
                 "invitation",
                 locale,

@@ -4,6 +4,7 @@ using Authway.Server;
 using Authway.Server.Flows;
 using Authway.Data.Postgres;
 using Authway.Data.SqlServer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
@@ -69,6 +70,13 @@ builder.Services.ConfigureApplicationCookie(options =>
         return Task.CompletedTask;
     };
 });
+
+// The key ring that protects the session cookie, the links mailed for an address and the server's own keys is
+// kept in the database, so none of them is lost when the server restarts or moves to another machine.
+builder.Services.AddDataProtection()
+    .SetApplicationName("Authway")
+    .PersistKeysToDbContext<AuthwayDbContext>();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ServerKeys>();
 
 builder.Services.AddAuthwayMail();
 builder.Services.AddSingleton<RegisteredOrigins>();
@@ -177,10 +185,7 @@ builder.Services.AddOpenIddict()
         // S256 only: a challenge sent as itself proves nothing to anyone who saw the request.
         options.Configure(server => server.CodeChallengeMethods.Remove(CodeChallengeMethods.Plain));
 
-        if (builder.Environment.IsDevelopment())
-        {
-            options.AddEphemeralEncryptionKey().AddEphemeralSigningKey();
-        }
+        // The keys are the installation's own, kept in its database (ServerKeys), in every environment.
 
         var aspNetCore = options.UseAspNetCore()
                .EnableAuthorizationEndpointPassthrough()

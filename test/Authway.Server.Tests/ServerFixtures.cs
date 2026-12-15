@@ -22,6 +22,12 @@ public interface IServerFixture
     /// <summary>As above, with some of the server's services replaced (a mail sender that records what it is given, say).</summary>
     HttpClient CreateClientWith(IReadOnlyDictionary<string, string?> configuration, Action<IServiceCollection> services);
 
+    /// <summary>
+    /// A browser of a server of its own on the same database, run in another environment (<c>Production</c>, as an
+    /// installation runs) and reached over https, as such a server requires.
+    /// </summary>
+    HttpClient CreateClientIn(string environment, IReadOnlyDictionary<string, string?>? configuration = null, Action<IServiceCollection>? services = null);
+
     IServiceProvider Services { get; }
 }
 
@@ -58,6 +64,16 @@ public abstract class ServerFixture : IAsyncLifetime, IServerFixture
                 builder.ConfigureServices(services);
             })
             .CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+
+    public HttpClient CreateClientIn(string environment, IReadOnlyDictionary<string, string?>? configuration = null, Action<IServiceCollection>? services = null) =>
+        _factory!
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment(environment);
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(configuration ?? new Dictionary<string, string?>()));
+                builder.ConfigureServices(services ?? (_ => { }));
+            })
+            .CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true, BaseAddress = new Uri("https://localhost") });
 
     public IServiceProvider Services => _factory!.Services;
 

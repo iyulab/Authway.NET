@@ -86,9 +86,10 @@ internal static partial class EmailEndpoints
     /// Where the screens a link opens are. A link that goes to the address the request was made at would go wherever
     /// the caller said the server is (anyone can ask for a link for anyone's address, with a Host header of their
     /// choosing), so outside development the address has to be configured (<c>Authway:Ui:BaseUrl</c>), and without it
-    /// no link is mailed.
+    /// no link is mailed. An invitation's link is made the same way: the address an administrator's call reaches the
+    /// server at (an internal one, from a backend) is not where the person opens the link.
     /// </summary>
-    private static string? LinkBase(HttpContext context, IConfiguration configuration, IHostEnvironment environment) =>
+    internal static string? LinkBase(HttpContext context, IConfiguration configuration, IHostEnvironment environment) =>
         configuration["Authway:Ui:BaseUrl"] is { Length: > 0 } configured ? configured.TrimEnd('/')
         : environment.IsDevelopment() ? BootstrapConfig.Origin(context)
         : null;
@@ -139,7 +140,7 @@ internal static partial class EmailEndpoints
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "No link is mailed: Authway:Ui:BaseUrl is not set, and a link must not go to the address a request names")]
-    private static partial void NoLinkBase(ILogger logger);
+    internal static partial void NoLinkBase(ILogger logger);
 
     /// <summary>The reset links of an account that can still be used, spent: a password chosen makes the ones asked for before it moot.</summary>
     internal static Task SpendResetLinksAsync(AuthwayDbContext db, Guid userId, DateTimeOffset now) =>

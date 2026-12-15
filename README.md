@@ -54,6 +54,14 @@ service name is `Authway`. Give the service its settings as machine environment 
 `appsettings.Production.json` next to the executable. A service installation has not been exercised in this
 repository's tests.
 
+The keys the server signs tokens with and encrypts authorization codes and refresh tokens with are made the first
+time it runs and kept in its database (`server_keys`), protected by ASP.NET Core's data protection key ring, which is
+kept in the same database (`data_protection_keys`). Every server on the database uses the same keys, and a restart
+keeps the tokens already issued; there is nothing to configure. Whoever can read the database can therefore read
+the keys, as they can read the accounts — guard the database and its backups accordingly. Outside development, set
+`Authway:Ui:BaseUrl` to the address people open the sign-in screens at: the links mailed to them (an invitation, a
+verification, a password reset) are made from it, and without it none is mailed.
+
 ## Conformance
 
 Start the server and an SMTP capture service (MailHog), then run the suite from `packages/conformance` with
