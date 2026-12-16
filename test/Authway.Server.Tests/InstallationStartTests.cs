@@ -36,6 +36,7 @@ public abstract partial class ServerTests
         {
             ["Authway:Proxy:ForwardedHeaders"] = "true",
             ["Authway:Proxy:KnownProxies:0"] = "192.0.2.10",
+            ["Authway:Admin:ApiKey"] = AdminKey,
         },
         services => services.TryAddEnumerable(ServiceDescriptor.Singleton<IStartupFilter>(new ComesFrom("192.0.2.10"))));
 
@@ -63,13 +64,18 @@ public abstract partial class ServerTests
     }
 
     [Fact]
-    public async Task AHealthProbe_IsAnsweredOverHttp()
+    public async Task OnlyPagesAreRedirected_NotAProbeOrAProgramCallingTheApi()
     {
         // A container's or a load balancer's probe asks over plain http, from inside, and is not sent anywhere.
         using var browser = InstallationBehindAProxy();
-
         using var probe = await browser.SendAsync(Through("/health", "http"));
         Assert.Equal(HttpStatusCode.OK, probe.StatusCode);
+
+        // A backend calling the API at an internal http address is answered, not redirected: it would not follow.
+        using var api = Through("/api/v1/tenants", "http");
+        api.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", AdminKey);
+        using var answered = await browser.SendAsync(api);
+        Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
     }
 
     /// <summary>Keeps what the server logs, to be read by the test.</summary>
