@@ -41,6 +41,10 @@ something it does not offer is refused with the code the contract names.
 
 ## Hosting
 
+In a container: the Authway repository builds an image of the server and its sign-in screens
+(`deploy/dotnet/Dockerfile`, released as `ghcr.io/iyulab/authway-dotnet`); its `deploy/dotnet/README.md` says how
+to run it.
+
 `dotnet publish src/Authway.Server -c Release` writes the server and a `web.config` that runs it inside IIS
 (`hostingModel="inprocess"`, ASP.NET Core Module; an IIS installation has not been exercised in this
 repository's tests). Behind a proxy that ends TLS and forwards to the server — a load balancer, an ingress,
