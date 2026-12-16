@@ -27,7 +27,7 @@ The server reads its settings from configuration (environment variables use `__`
 | `Authway:Admin:ApiKey` | The administration key, sent as a bearer token to `/api/v1/*` administration calls. Without it nothing is administered (`503 admin_api_not_configured`). |
 | `Authway:Ui:Directory` | The build of the sign-in screens, served from the same address. |
 | `Authway:Ui:BaseUrl` | The address of the sign-in screens when it is not the one the server is asked at; emailed links point at it. Outside development it must be set for the verification and password-reset mails to be sent: a link never goes to the address a request names. |
-| `Authway:Mail:Smtp:Host`, `Port`, `User`, `Password`, `Tls` | The mail server. Without a host no mail is sent, and a call that wants mail says so |
+| `Authway:Mail:Smtp:Host`, `Port`, `User`, `Password`, `Tls` | The mail server. Without a host no mail is sent, and a call that wants mail says so; an invitation is then answered with its link (`accept_url`, shown once in the console) for the administrator to hand over. |
 | `Authway:Mail:From` | The sender's address. |
 | `Authway:Limits:SignInPerMinute` | How often one address may answer a sign-in (default 60). |
 | `Authway:Limits:MailRequestsPer15Minutes` | How often one address may ask for a verification or password-reset message (default 20). An account is also sent at most three of a kind in 15 minutes, whoever asks. |

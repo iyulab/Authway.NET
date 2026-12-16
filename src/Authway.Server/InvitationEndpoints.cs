@@ -157,20 +157,27 @@ internal static partial class InvitationEndpoints
         db.Invitations.Add(invitation);
         await db.SaveChangesAsync();
 
-        var mailed = await TryMailAsync(mail, invitation, token, locale, context, configuration, logs);
-        return Results.Json(
-            new Dictionary<string, object>
+        var created = new Dictionary<string, object>
+        {
+            ["invitation"] = new Dictionary<string, object>
             {
-                ["invitation"] = new Dictionary<string, object>
-                {
-                    ["id"] = invitation.Id.ToString(),
-                    ["email"] = invitation.Email,
-                    ["status"] = Invitation.Pending,
-                    ["expires_at"] = Iso(invitation.ExpiresAt),
-                },
-                ["message"] = mailed ? "Invitation created and emailed." : "Invitation created, but the email could not be sent; resend it once mail works.",
+                ["id"] = invitation.Id.ToString(),
+                ["email"] = invitation.Email,
+                ["status"] = Invitation.Pending,
+                ["expires_at"] = Iso(invitation.ExpiresAt),
             },
-            statusCode: StatusCodes.Status201Created);
+        };
+        if (!mail.Sends)
+        {
+            HandOver(created, AcceptLink(context, configuration, token), "Invitation created.");
+        }
+        else
+        {
+            var mailed = await TryMailAsync(mail, invitation, token, locale, context, configuration, logs);
+            created["message"] = mailed ? "Invitation created and emailed." : "Invitation created, but the email could not be sent; resend it once mail works.";
+        }
+
+        return Results.Json(created, statusCode: StatusCodes.Status201Created);
     }
 
     private static async Task<IResult> RevokeAsync(string id, AuthwayDbContext db, TimeProvider time)
@@ -225,6 +232,13 @@ internal static partial class InvitationEndpoints
         invitation.ExpiresAt = now + Lifetime;
         invitation.UpdatedAt = now;
         await db.SaveChangesAsync();
+
+        if (!mail.Sends)
+        {
+            var resent = new Dictionary<string, object>();
+            HandOver(resent, AcceptLink(context, configuration, token), "A new link was made.");
+            return Results.Json(resent);
+        }
 
         var mailed = await TryMailAsync(mail, invitation, token, locale, context, configuration, logs);
         return Results.Json(new { message = mailed ? "Invitation emailed again." : "A new link was made, but the email could not be sent." });
@@ -300,11 +314,33 @@ internal static partial class InvitationEndpoints
     private static IResult NotALanguage() =>
         Refuse("invalid_request", $"locale must be one of: {string.Join(", ", Messages.Locales())}", "locale");
 
+    /// <summary>The address of the screen that accepts the invitation with this token; none where no link can be made (EmailEndpoints.LinkBase).</summary>
+    private static string? AcceptLink(HttpContext context, IConfiguration configuration, string token) =>
+        EmailEndpoints.LinkBase(context, configuration, context.RequestServices.GetRequiredService<IHostEnvironment>()) is { } baseUrl
+            ? $"{baseUrl}/invitation/accept?token={Uri.EscapeDataString(token)}"
+            : null;
+
+    /// <summary>
+    /// For an installation that sends no mail: the link goes to the administrator, this once — the token is kept only as a
+    /// hash. Without an address for the screens (Authway:Ui:BaseUrl) there is no link to give, and the answer says so.
+    /// </summary>
+    private static void HandOver(Dictionary<string, object> answer, string? link, string done)
+    {
+        if (link is null)
+        {
+            answer["message"] = $"{done} This installation sends no mail, and has no address for its screens (Authway:Ui:BaseUrl) to make a link with.";
+            return;
+        }
+
+        answer["accept_url"] = link;
+        answer["message"] = $"{done} This installation sends no mail: give the person the link in accept_url. It is shown only now.";
+    }
+
     private static async Task<bool> TryMailAsync(IMailSender mail, Invitation invitation, string token, string locale, HttpContext context, IConfiguration configuration, ILoggerFactory logs)
     {
         try
         {
-            if (EmailEndpoints.LinkBase(context, configuration, context.RequestServices.GetRequiredService<IHostEnvironment>()) is not { } baseUrl)
+            if (AcceptLink(context, configuration, token) is not { } link)
             {
                 EmailEndpoints.NoLinkBase(logs.CreateLogger("Authway.Mail"));
                 return false;
@@ -315,7 +351,7 @@ internal static partial class InvitationEndpoints
                 locale,
                 new Dictionary<string, object?>
                 {
-                    ["link"] = $"{baseUrl}/invitation/accept?token={Uri.EscapeDataString(token)}",
+                    ["link"] = link,
                     ["inviterName"] = invitation.InviterName,
                     ["tenantName"] = await context.RequestServices.GetRequiredService<InstallationSettings>().NameAsync(),
                     ["message"] = invitation.Message,

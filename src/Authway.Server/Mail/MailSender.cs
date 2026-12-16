@@ -10,6 +10,12 @@ public interface IMailSender
 {
     /// <summary>Hands the message to the mail server; a message that could not be handed over is an exception, never a silence.</summary>
     Task SendAsync(string recipient, Message message, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether the installation sends mail at all. One that does not (no mail server configured) hands the link of an
+    /// invitation to the administrator who makes it, instead of a mail that cannot go.
+    /// </summary>
+    bool Sends => true;
 }
 
 /// <summary>
@@ -20,6 +26,8 @@ public interface IMailSender
 /// </summary>
 internal sealed class SmtpMailSender(IConfiguration configuration) : IMailSender
 {
+    public bool Sends => !string.IsNullOrEmpty(configuration["Authway:Mail:Smtp:Host"]);
+
     public async Task SendAsync(string recipient, Message message, CancellationToken cancellationToken = default)
     {
         var host = configuration["Authway:Mail:Smtp:Host"];
