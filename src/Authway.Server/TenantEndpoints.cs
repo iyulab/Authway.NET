@@ -4,10 +4,10 @@ using static Authway.Server.AdminRequest;
 namespace Authway.Server;
 
 /// <summary>
-/// The one tenant (<c>/api/v1/tenants/{id}</c>), for an administrator: reading it and the settings this
-/// installation keeps for it. A setting this installation does not keep is refused with the field named,
-/// not accepted and ignored; so is renaming the tenant or turning it off, which a one-tenant installation
-/// does not do.
+/// The one tenant (<c>/api/v1/tenants/{id}</c>), for an administrator: reading it, naming it — the name people
+/// see where they are invited — and the settings this installation keeps for it. A setting this installation
+/// does not keep is refused with the field named, not accepted and ignored; so is turning the tenant off, which
+/// a one-tenant installation does not do.
 /// </summary>
 internal static class TenantEndpoints
 {
@@ -34,8 +34,20 @@ internal static class TenantEndpoints
         }
 
         bool? automation = null;
+        string? name = null;
         foreach (var field in body!.Value.EnumerateObject())
         {
+            if (field.Name == "name")
+            {
+                name = field.Value.ValueKind == JsonValueKind.String ? field.Value.GetString()!.Trim() : null;
+                if (name is null || name.Length < NameMinLength || name.Length > NameMaxLength)
+                {
+                    return Refuse("invalid_request", $"name is text of {NameMinLength} to {NameMaxLength} characters.", "name");
+                }
+
+                continue;
+            }
+
             if (field.Name != "settings")
             {
                 return Refuse("invalid_request", $"This installation does not change {field.Name}.", field.Name);
@@ -64,6 +76,11 @@ internal static class TenantEndpoints
             }
         }
 
+        if (name is not null)
+        {
+            await settings.SetNameAsync(name);
+        }
+
         if (automation is { } on)
         {
             await settings.SetAutomationAccountsAsync(on);
@@ -73,6 +90,10 @@ internal static class TenantEndpoints
         return Results.Json(await ToJsonAsync(settings));
     }
 
+    // The contract's bounds for a tenant's name.
+    private const int NameMinLength = 2;
+    private const int NameMaxLength = 255;
+
     private static IResult? NotTheTenant(string id) =>
         string.Equals(id, AdminEndpoints.DefaultTenantId.ToString(), StringComparison.OrdinalIgnoreCase)
             ? null
@@ -81,7 +102,7 @@ internal static class TenantEndpoints
     private static async Task<Dictionary<string, object>> ToJsonAsync(InstallationSettings settings) => new()
     {
         ["id"] = AdminEndpoints.DefaultTenantId.ToString(),
-        ["name"] = AdminEndpoints.DefaultTenantName,
+        ["name"] = await settings.NameAsync(),
         ["slug"] = "default",
         ["active"] = true,
         ["is_system"] = false,

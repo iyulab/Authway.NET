@@ -170,16 +170,32 @@ internal sealed class InstallationSettings(AuthwayDbContext db)
     public async Task<bool> AutomationAccountsAsync() =>
         await db.Settings.AsNoTracking().Where(s => s.Name == AutomationAccounts).Select(s => s.Value).FirstOrDefaultAsync() == "true";
 
-    public async Task SetAutomationAccountsAsync(bool on)
+    public Task SetAutomationAccountsAsync(bool on) => SetAsync(AutomationAccounts, on ? "true" : "false");
+
+    /// <summary>The name people see for the installation (the tenant's name), until an administrator gives it one.</summary>
+    public const string DefaultName = "Default";
+
+    private const string NameSetting = "name";
+
+    /// <summary>The installation's name: the contract's tenant name, shown where a person is invited.</summary>
+    public async Task<string> NameAsync()
     {
-        var row = await db.Settings.FindAsync(AutomationAccounts);
+        var stored = await db.Settings.AsNoTracking().Where(s => s.Name == NameSetting).Select(s => s.Value).FirstOrDefaultAsync();
+        return stored is null ? DefaultName : System.Text.Json.JsonSerializer.Deserialize<string>(stored) ?? DefaultName;
+    }
+
+    public Task SetNameAsync(string name) => SetAsync(NameSetting, System.Text.Json.JsonSerializer.Serialize(name));
+
+    private async Task SetAsync(string name, string value)
+    {
+        var row = await db.Settings.FindAsync(name);
         if (row is null)
         {
-            db.Settings.Add(new Setting { Name = AutomationAccounts, Value = on ? "true" : "false" });
+            db.Settings.Add(new Setting { Name = name, Value = value });
         }
         else
         {
-            row.Value = on ? "true" : "false";
+            row.Value = value;
         }
 
         await db.SaveChangesAsync();

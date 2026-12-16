@@ -29,6 +29,9 @@ public interface IServerFixture
     HttpClient CreateClientIn(string environment, IReadOnlyDictionary<string, string?>? configuration = null, Action<IServiceCollection>? services = null);
 
     IServiceProvider Services { get; }
+
+    /// <summary>The connection string of a database of its own, on the same server, that nothing has made yet.</summary>
+    string EmptyDatabase();
 }
 
 public abstract class ServerFixture : IAsyncLifetime, IServerFixture
@@ -76,6 +79,9 @@ public abstract class ServerFixture : IAsyncLifetime, IServerFixture
             .CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true, BaseAddress = new Uri("https://localhost") });
 
     public IServiceProvider Services => _factory!.Services;
+
+    public string EmptyDatabase() =>
+        new System.Data.Common.DbConnectionStringBuilder { ConnectionString = ConnectionString, ["Database"] = $"empty{Guid.NewGuid():N}" }.ConnectionString;
 
     public async Task InitializeAsync()
     {

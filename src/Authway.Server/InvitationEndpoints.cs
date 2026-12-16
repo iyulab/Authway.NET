@@ -43,7 +43,7 @@ internal static partial class InvitationEndpoints
 
     // ---- the calls ------------------------------------------------------------------------
 
-    private static async Task<IResult> ListAsync(HttpContext context, AuthwayDbContext db, IOpenIddictApplicationManager applications, TimeProvider time)
+    private static async Task<IResult> ListAsync(HttpContext context, AuthwayDbContext db, IOpenIddictApplicationManager applications, InstallationSettings settings, TimeProvider time)
     {
         if (TenantRefusal(context, null) is { } wrongTenant)
         {
@@ -65,19 +65,20 @@ internal static partial class InvitationEndpoints
         var all = (await db.Invitations.AsNoTracking().ToListAsync()).Where(i => status.Length == 0 || StatusOf(i, now) == status).ToList();
         var page = all.OrderByDescending(i => i.CreatedAt).Skip(offset).Take(limit).ToList();
 
+        var name = await settings.NameAsync();
         var invitations = new List<Dictionary<string, object?>>();
         foreach (var invitation in page)
         {
-            invitations.Add(await ToJsonAsync(applications, invitation, now));
+            invitations.Add(await ToJsonAsync(applications, invitation, name, now));
         }
 
         return Results.Json(new Dictionary<string, object> { ["invitations"] = invitations, ["total"] = all.Count, ["limit"] = limit, ["offset"] = offset });
     }
 
-    private static async Task<IResult> GetAsync(string id, AuthwayDbContext db, IOpenIddictApplicationManager applications, TimeProvider time)
+    private static async Task<IResult> GetAsync(string id, AuthwayDbContext db, IOpenIddictApplicationManager applications, InstallationSettings settings, TimeProvider time)
     {
         var (invitation, refusal) = await FindAsync(db, id, track: false);
-        return refusal ?? Results.Json(new { invitation = await ToJsonAsync(applications, invitation!, time.GetUtcNow()) });
+        return refusal ?? Results.Json(new { invitation = await ToJsonAsync(applications, invitation!, await settings.NameAsync(), time.GetUtcNow()) });
     }
 
     private static async Task<IResult> CreateAsync(
@@ -316,7 +317,7 @@ internal static partial class InvitationEndpoints
                 {
                     ["link"] = $"{baseUrl}/invitation/accept?token={Uri.EscapeDataString(token)}",
                     ["inviterName"] = invitation.InviterName,
-                    ["tenantName"] = AdminEndpoints.DefaultTenantName,
+                    ["tenantName"] = await context.RequestServices.GetRequiredService<InstallationSettings>().NameAsync(),
                     ["message"] = invitation.Message,
                 });
             await mail.SendAsync(invitation.Email, message, context.RequestAborted);
@@ -332,7 +333,7 @@ internal static partial class InvitationEndpoints
     [LoggerMessage(Level = LogLevel.Error, Message = "The invitation {Invitation} could not be mailed")]
     private static partial void MailFailed(ILogger logger, Exception exception, Guid invitation);
 
-    private static async Task<Dictionary<string, object?>> ToJsonAsync(IOpenIddictApplicationManager applications, Invitation invitation, DateTimeOffset now)
+    private static async Task<Dictionary<string, object?>> ToJsonAsync(IOpenIddictApplicationManager applications, Invitation invitation, string tenantName, DateTimeOffset now)
     {
         var json = new Dictionary<string, object?>
         {
@@ -342,7 +343,7 @@ internal static partial class InvitationEndpoints
             ["status"] = StatusOf(invitation, now),
             ["inviter_id"] = null,
             ["inviter_name"] = invitation.InviterName,
-            ["tenant_name"] = AdminEndpoints.DefaultTenantName,
+            ["tenant_name"] = tenantName,
             ["accepted_at"] = invitation.AcceptedAt is { } at ? Iso(at) : null,
             ["accepted_by"] = invitation.AcceptedBy?.ToString(),
             ["expires_at"] = Iso(invitation.ExpiresAt),

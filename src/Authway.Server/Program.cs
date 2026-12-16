@@ -34,6 +34,14 @@ builder.Services.AddDbContext<AuthwayDbContext>((services, options) =>
     };
 });
 
+// The schema is brought up to date when the server starts (the host's configuration is read by then) — first of
+// the services that start with the host: those after it read the database (the key ring loads at start), and on a
+// new installation's empty database they would fail, and say so, before the schema is there.
+if (builder.Configuration.GetValue("Authway:Database:MigrateOnStart", true))
+{
+    builder.Services.AddHostedService<MigrateOnStart>();
+}
+
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
     {
@@ -98,12 +106,6 @@ builder.Services.AddScoped<SignInTickets>();
 builder.Services.AddScoped<InstallationSettings>();
 builder.Services.AddSingleton<TicketSignIns>();
 
-// The schema is brought up to date when the server starts (the host's configuration is read by then).
-if (builder.Configuration.GetValue("Authway:Database:MigrateOnStart", true))
-{
-    builder.Services.AddHostedService<MigrateOnStart>();
-}
-
 if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue("Authway:Dev:Seed", false))
 {
     builder.Services.AddHostedService<DevSeed>();
@@ -113,6 +115,7 @@ builder.Services.AddAuthorization();
 
 // Behind a proxy that ends TLS, the person's address comes from the proxy's headers — from the proxies named only.
 ProxyHeaders.Add(builder.Services);
+HttpsOnly.Add(builder.Services);
 
 // A sign-in is checked against the account at every request that relies on it, not every half hour: ending
 // every session of a person (POST /api/v1/logout) takes effect at once.
@@ -221,6 +224,7 @@ builder.Services.AddOpenIddict()
 var app = builder.Build();
 
 ProxyHeaders.Use(app);
+HttpsOnly.Use(app);
 
 LoginUi.Use(app);
 

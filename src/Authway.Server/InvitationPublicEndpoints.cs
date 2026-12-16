@@ -29,7 +29,7 @@ internal static class InvitationPublicEndpoints
         invitations.MapGet("/receipts/{id}", NoReceipt);
     }
 
-    private static async Task<IResult> ShowAsync(string token, AuthwayDbContext db, IOpenIddictApplicationManager applications, TimeProvider time)
+    private static async Task<IResult> ShowAsync(string token, AuthwayDbContext db, IOpenIddictApplicationManager applications, InstallationSettings settings, TimeProvider time)
     {
         var invitation = await FindByTokenAsync(db, token);
         if (invitation is null)
@@ -47,7 +47,7 @@ internal static class InvitationPublicEndpoints
         {
             ["id"] = invitation.Id.ToString(),
             ["email"] = invitation.Email,
-            ["tenant_name"] = AdminEndpoints.DefaultTenantName,
+            ["tenant_name"] = await settings.NameAsync(),
             ["inviter_name"] = invitation.InviterName,
             ["expires_at"] = invitation.ExpiresAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
         };

@@ -14,9 +14,6 @@ internal static class AdminEndpoints
     /// <summary>The one tenant, with the id every implementation gives its default tenant.</summary>
     public static readonly Guid DefaultTenantId = new("00000000-0000-0000-0000-000000000001");
 
-    /// <summary>What the one tenant is called.</summary>
-    public const string DefaultTenantName = "Default";
-
     public static void Map(IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/api/v1").AddEndpointFilter<AdminAuth>();
@@ -29,12 +26,12 @@ internal static class AdminEndpoints
         AuditEndpoints.Map(admin);
     }
 
-    private static IResult ListTenants() => Results.Json(new[]
+    private static async Task<IResult> ListTenants(InstallationSettings settings) => Results.Json(new[]
     {
         new Dictionary<string, object>
         {
             ["id"] = DefaultTenantId.ToString(),
-            ["name"] = DefaultTenantName,
+            ["name"] = await settings.NameAsync(),
             ["slug"] = "default",
             ["active"] = true,
             ["is_system"] = false,
