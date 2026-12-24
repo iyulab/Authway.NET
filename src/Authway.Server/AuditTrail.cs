@@ -11,6 +11,7 @@ internal static class AuditActions
     public const string UserUpdated = "user.updated";
     public const string UserDeleted = "user.deleted";
     public const string UserLogin = "user.login";
+    public const string UserTicketExchanged = "user.sign_in_ticket_exchanged";
     public const string UserLoginFailed = "user.login_failed";
     public const string UserLogout = "user.logout";
     public const string UserPasswordReset = "user.password_reset";
@@ -46,6 +47,7 @@ internal static class AuditActions
         (UserUpdated, "User account updated"),
         (UserDeleted, "User account deleted"),
         (UserLogin, "User signed in"),
+        (UserTicketExchanged, "Sign-in ticket exchanged for an access token"),
         (UserLoginFailed, "Sign-in refused"),
         (UserLogout, "User signed out"),
         (UserPasswordReset, "Password reset with an emailed link"),

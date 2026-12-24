@@ -21,7 +21,8 @@ internal static class TokenEndpoint
         IOpenIddictApplicationManager applications,
         UserManager<ApplicationUser> users,
         Groups groups,
-        TestAccountsOption testAccounts)
+        TestAccountsOption testAccounts,
+        TicketExchange exchange)
     {
         var request = context.GetOpenIddictServerRequest()
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
@@ -29,6 +30,11 @@ internal static class TokenEndpoint
         if (request.IsClientCredentialsGrantType())
         {
             return await ForTheClientAsync(request, applications);
+        }
+
+        if (request.IsTokenExchangeGrantType())
+        {
+            return await exchange.HandleAsync(context, request);
         }
 
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType())
@@ -152,12 +158,45 @@ internal static class TokenEndpoint
     }
 
     /// <summary>The scopes an application is registered for.</summary>
-    private static async Task<List<string>> ScopesOfAsync(IOpenIddictApplicationManager applications, object application)
+    internal static async Task<List<string>> ScopesOfAsync(IOpenIddictApplicationManager applications, object application)
     {
         var properties = await applications.GetPropertiesAsync(application);
         return properties.TryGetValue("scopes", out var scopes) && scopes.ValueKind == System.Text.Json.JsonValueKind.Array
             ? [.. scopes.EnumerateArray().Select(e => e.GetString()!)]
             : [];
+    }
+
+    /// <summary>
+    /// The resource servers a token is for: those the request names, with <c>audience</c> or <c>resource</c>, or all the
+    /// application is registered for when it names none — or the refusal of one it is not registered for.
+    /// </summary>
+    internal static (List<string> Targets, IResult? Refusal) Targets(OpenIddictRequest request, List<string> registered)
+    {
+        var named = request.GetParameter("audience")?.ToString();
+        if (!string.IsNullOrEmpty(named) && !registered.Contains(named, StringComparer.Ordinal))
+        {
+            return ([], Results.Forbid(
+                new AuthenticationProperties(new Dictionary<string, string?>
+                {
+                    [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidRequest,
+                    [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = "The application is not registered for that resource server.",
+                }),
+                [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]));
+        }
+
+        var resources = request.GetResources();
+        if (ResourceIndicators.Refusal(resources, registered) is { } refusal)
+        {
+            return ([], InvalidTarget(refusal));
+        }
+
+        List<string> targets = [.. resources.Distinct(StringComparer.Ordinal)];
+        if (!string.IsNullOrEmpty(named) && !targets.Contains(named, StringComparer.Ordinal))
+        {
+            targets.Add(named);
+        }
+
+        return (targets.Count > 0 ? targets : registered, null);
     }
 
     /// <summary>A token for an application acting as itself: its subject is its client id.</summary>
@@ -178,16 +217,10 @@ internal static class TokenEndpoint
 
         // The token is for the resource servers the application is registered for, or the one among them it names.
         var registered = await AudienceOfAsync(applications, application);
-        var named = request.GetParameter("audience")?.ToString();
-        if (!string.IsNullOrEmpty(named) && !registered.Contains(named, StringComparer.Ordinal))
+        var (targets, refusal) = Targets(request, registered);
+        if (refusal is not null)
         {
-            return Results.Forbid(
-                new AuthenticationProperties(new Dictionary<string, string?>
-                {
-                    [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidRequest,
-                    [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = "The application is not registered for that resource server.",
-                }),
-                [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+            return refusal;
         }
 
         var identity = new ClaimsIdentity(
@@ -201,20 +234,7 @@ internal static class TokenEndpoint
         // The scopes granted: the ones asked for, or, when the request names none, those the application is registered for.
         var requested = request.GetScopes();
         identity.SetScopes(requested.Length > 0 ? requested : await ScopesOfAsync(applications, application));
-        // A client names resource servers with `resource` as it does with `audience`; the token is for those.
-        var resources = request.GetResources();
-        if (ResourceIndicators.Refusal(resources, registered) is { } refusal)
-        {
-            return InvalidTarget(refusal);
-        }
-
-        List<string> targets = [.. resources.Distinct(StringComparer.Ordinal)];
-        if (!string.IsNullOrEmpty(named) && !targets.Contains(named, StringComparer.Ordinal))
-        {
-            targets.Add(named);
-        }
-
-        identity.SetResources(targets.Count > 0 ? targets : registered);
+        identity.SetResources(targets);
         identity.SetDestinations(static _ => [Destinations.AccessToken]);
 
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);

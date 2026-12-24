@@ -31,6 +31,8 @@ internal static class CapabilitiesEndpoint
             ["device_authorization"] = false,
             ["terms_acceptance"] = false,
             ["token_exchange"] = false,
+            ["ticket_exchange"] = true,
+            ["agent_access"] = false,
             ["approval_requests"] = false,
             // Where the screens' host can be a relying party (a domain name, not an IP address).
             ["passkeys"] = relyingParty.Of(context) is not null,

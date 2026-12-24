@@ -105,6 +105,7 @@ SignInLimit.Add(builder.Services);
 builder.Services.AddSingleton<IFlowStore, MemoryFlowStore>();
 builder.Services.AddScoped<Consents>();
 builder.Services.AddScoped<SignInTickets>();
+builder.Services.AddScoped<TicketExchange>();
 builder.Services.AddScoped<People>();
 builder.Services.AddScoped<InstallationSettings>();
 builder.Services.AddScoped<SignupRequests>();
@@ -154,6 +155,7 @@ builder.Services.AddOpenIddict()
 
         ErrorPage.Add(options);
         SecretMethods.Add(options);
+        TicketExchange.Add(options);
 
         // What a token says, as the discovery document advertises it.
         options.RegisterClaims(Claims.Subject, Identities.TenantId, Claims.Email, Claims.EmailVerified, Claims.Name, Claims.AuthenticationTime, Claims.AuthenticationMethodReference, GroupsTold.Claim);
