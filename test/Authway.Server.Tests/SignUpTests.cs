@@ -289,6 +289,17 @@ public abstract partial class ServerTests
             using var scope = server.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AuthwayDbContext>();
             Assert.False(await db.Invitations.AnyAsync(i => i.Email == email && i.Status == Invitation.Pending));
+
+            // An account made past an invitation, and removed: the invitation is no way back in.
+            var other = NewAddress();
+            sent = recorder.Sent.Count;
+            Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync(Invitations, new { email = other })).StatusCode);
+            await MailedAsync(recorder, sent + 1);
+            made = await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users", UriKind.Relative), new { email = other, name = "Mina" }));
+            (await admin.DeleteAsync(new Uri($"/api/v1/users/{made.GetProperty("user").GetProperty("id").GetString()}", UriKind.Relative))).EnsureSuccessStatusCode();
+            await AskToSignUpAsync(browser, application, other);
+            token = TokenIn((await MailedAsync(recorder, sent + 2)).Message);
+            Assert.True((await BodyOfAsync(await browser.GetAsync(ByToken(token)))).GetProperty("invitation").GetProperty("needs_approval").GetBoolean());
         }
         finally
         {

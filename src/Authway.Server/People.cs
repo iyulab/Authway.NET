@@ -70,8 +70,11 @@ internal sealed class People(
         var subject = user.Id.ToString();
         await tokens.RevokeBySubjectAsync(subject);
         await authorizations.RevokeBySubjectAsync(subject);
-        // One that still waited when the account came about would be shown again.
+        // Neither a request that still waited when the account came about nor an open invitation is a way back in.
         var address = InvitationEndpoints.Normalize(user.Email ?? "");
+        var now = DateTimeOffset.UtcNow;
+        await db.Invitations.Where(i => i.NormalizedEmail == address && i.Status == Invitation.Pending)
+            .ExecuteUpdateAsync(set => set.SetProperty(i => i.Status, Invitation.Revoked).SetProperty(i => i.UpdatedAt, now));
         await db.SignupRequests.Where(r => r.NormalizedEmail == address).ExecuteDeleteAsync();
         return await users.DeleteAsync(user);
     }
