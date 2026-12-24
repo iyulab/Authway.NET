@@ -42,6 +42,9 @@ public class Invitation
     /// </summary>
     public bool SelfRequested { get; set; }
 
+    /// <summary>The sign-up request it answers, when somebody approved one.</summary>
+    public Guid? SignupRequestId { get; set; }
+
     /// <summary><see cref="Pending"/>, <see cref="Accepted"/> or <see cref="Revoked"/>; one that is pending past <see cref="ExpiresAt"/> is expired.</summary>
     public required string Status { get; set; }
 

@@ -11,7 +11,8 @@ namespace Authway.Server;
 /// <summary>
 /// Signing up without an invitation, for the people the installation lets in by themselves (<see cref="SignupPolicy"/>):
 /// they ask for a link at the sign-in screen, and following it — which proves the address — they choose a password and
-/// have an account. The link is an invitation nobody sent. Nobody has to approve it.
+/// have an account. The link is an invitation nobody sent. Where the installation has somebody approve each person, the
+/// link makes a request instead (<see cref="SignupRequests"/>).
 /// </summary>
 internal static class SignUp
 {
@@ -35,7 +36,7 @@ internal static class SignUp
         return services.GetRequiredService<IMailSender>().Sends && LinkBase(context) is not null ? policy : policy with { ModeSet = SignupPolicy.Closed };
     }
 
-    private static string? LinkBase(HttpContext context) =>
+    internal static string? LinkBase(HttpContext context) =>
         EmailEndpoints.LinkBase(context, context.RequestServices.GetRequiredService<IConfiguration>(), context.RequestServices.GetRequiredService<IHostEnvironment>());
 
     /// <summary>
@@ -85,7 +86,8 @@ internal static class SignUp
     private static async Task MailAsync(IServiceProvider services, string email, string clientId, string baseUrl, string locale, CancellationToken cancellation)
     {
         var settings = services.GetRequiredService<InstallationSettings>();
-        if (!(await settings.SignupAsync()).AllowsSignup(email))
+        var policy = await settings.SignupAsync();
+        if (!policy.AllowsSignup(email))
         {
             return;
         }
@@ -103,8 +105,8 @@ internal static class SignUp
 
         var db = services.GetRequiredService<AuthwayDbContext>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
-        // Anyone can name an address of the company, so what was asked for and never used is not kept.
-        await db.Invitations.Where(i => i.SelfRequested && i.Status == Invitation.Pending && i.ExpiresAt <= now).ExecuteDeleteAsync(cancellation);
+        // Anyone can name an address of the company, so what was asked for and made no account is not kept.
+        await db.Invitations.Where(i => i.SelfRequested && i.AcceptedBy == null && i.ExpiresAt <= now).ExecuteDeleteAsync(cancellation);
 
         var normalized = InvitationEndpoints.Normalize(email);
         var since = now - Window;
@@ -135,11 +137,19 @@ internal static class SignUp
             Messages.Render("invitation", locale, new Dictionary<string, object?>
             {
                 ["signUp"] = true,
+                ["needsApproval"] = await NeedsApprovalAsync(db, policy, normalized, now),
                 ["link"] = InvitationEndpoints.AcceptLinkAt(baseUrl, token),
                 ["tenantName"] = await settings.NameAsync(),
             }),
             cancellation);
     }
+
+    /// <summary>
+    /// Whether the link of this address leads to a request rather than an account. An open invitation is the approval.
+    /// </summary>
+    public static async Task<bool> NeedsApprovalAsync(AuthwayDbContext db, SignupPolicy policy, string normalizedEmail, DateTimeOffset now) =>
+        policy.Approval == SignupPolicy.ByAdmin
+        && !await db.Invitations.AnyAsync(i => i.NormalizedEmail == normalizedEmail && !i.SelfRequested && i.Status == Invitation.Pending && i.ExpiresAt > now);
 
     /// <summary>How the contract names the inviter of an invitation no person sent.</summary>
     private const string Nobody = "system";

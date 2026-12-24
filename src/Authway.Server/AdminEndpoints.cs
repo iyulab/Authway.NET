@@ -20,6 +20,7 @@ internal static class AdminEndpoints
         admin.MapGet("/tenants", ListTenants);
         ClientEndpoints.Map(admin);
         InvitationEndpoints.Map(admin);
+        SignupRequestEndpoints.Map(admin);
         UserEndpoints.Map(admin);
         GroupEndpoints.Map(admin);
         if (app.ServiceProvider.GetRequiredService<TestAccountsOption>().Enabled)

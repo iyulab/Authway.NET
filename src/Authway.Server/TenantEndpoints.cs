@@ -38,6 +38,7 @@ internal static class TenantEndpoints
         IReadOnlyList<string>? domains = null;
         string? mode = null;
         string? scope = null;
+        string? approval = null;
         string? name = null;
         foreach (var field in body!.Value.EnumerateObject())
         {
@@ -84,9 +85,14 @@ internal static class TenantEndpoints
                     continue;
                 }
 
-                if (setting.Name is SignupPolicy.SignupMode or SignupPolicy.InviteScope)
+                if (setting.Name is SignupPolicy.SignupMode or SignupPolicy.InviteScope or SignupPolicy.SignupApproval)
                 {
-                    string[] offered = setting.Name == SignupPolicy.SignupMode ? [SignupPolicy.Closed, SignupPolicy.OfDomains] : [SignupPolicy.OfDomains, SignupPolicy.Any];
+                    string[] offered = setting.Name switch
+                    {
+                        SignupPolicy.SignupMode => [SignupPolicy.Closed, SignupPolicy.OfDomains],
+                        SignupPolicy.InviteScope => [SignupPolicy.OfDomains, SignupPolicy.Any],
+                        _ => [SignupPolicy.Auto, SignupPolicy.ByAdmin],
+                    };
                     var value = setting.Value.ValueKind == JsonValueKind.String ? setting.Value.GetString() : "?";
                     if (value is { Length: > 0 } && !offered.Contains(value))
                     {
@@ -95,7 +101,12 @@ internal static class TenantEndpoints
 
                     if (value is { Length: > 0 })
                     {
-                        (mode, scope) = setting.Name == SignupPolicy.SignupMode ? (value, scope) : (mode, value);
+                        (mode, scope, approval) = setting.Name switch
+                        {
+                            SignupPolicy.SignupMode => (value, scope, approval),
+                            SignupPolicy.InviteScope => (mode, value, approval),
+                            _ => (mode, scope, value),
+                        };
                     }
 
                     continue;
@@ -134,7 +145,7 @@ internal static class TenantEndpoints
         {
             await settings.SetAutomationAccountsAsync(on);
             await settings.SetPeopleManagersEditGroupsAsync(managersEditGroups);
-            await settings.SetSignupAsync(domains, mode, scope);
+            await settings.SetSignupAsync(domains, mode, scope, approval);
         }
 
         await audit.RecordAsync(context, AuditActions.TenantUpdated, "tenant", AdminEndpoints.DefaultTenantId.ToString());
@@ -167,6 +178,7 @@ internal static class TenantEndpoints
                 [SignupPolicy.AllowedDomains] = signup.Domains,
                 [SignupPolicy.SignupMode] = signup.Mode,
                 [SignupPolicy.InviteScope] = signup.Scope,
+                [SignupPolicy.SignupApproval] = signup.Approval,
             },
         };
     }

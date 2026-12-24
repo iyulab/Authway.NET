@@ -70,6 +70,9 @@ internal sealed class People(
         var subject = user.Id.ToString();
         await tokens.RevokeBySubjectAsync(subject);
         await authorizations.RevokeBySubjectAsync(subject);
+        // One that still waited when the account came about would be shown again.
+        var address = InvitationEndpoints.Normalize(user.Email ?? "");
+        await db.SignupRequests.Where(r => r.NormalizedEmail == address).ExecuteDeleteAsync();
         return await users.DeleteAsync(user);
     }
 

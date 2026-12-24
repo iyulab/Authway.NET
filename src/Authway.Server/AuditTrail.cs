@@ -32,6 +32,8 @@ internal static class AuditActions
     public const string InvitationCreated = "invitation.created";
     public const string InvitationResent = "invitation.resent";
     public const string InvitationRevoked = "invitation.revoked";
+    public const string SignupRequested = "signup.requested";
+    public const string SignupRefused = "signup.refused";
     public const string TenantUpdated = "tenant.updated";
     public const string UserReactivated = "user.reactivated";
     public const string ClientCreated = "client.created";
@@ -65,6 +67,8 @@ internal static class AuditActions
         (InvitationCreated, "Invitation sent"),
         (InvitationResent, "Invitation sent again"),
         (InvitationRevoked, "Invitation revoked"),
+        (SignupRequested, "Person who proved their address asked for an account"),
+        (SignupRefused, "Sign-up request refused"),
         (ClientCreated, "OAuth client created"),
         (ClientUpdated, "OAuth client updated"),
         (ClientDeleted, "OAuth client deleted"),

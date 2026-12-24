@@ -203,12 +203,12 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
     public async Task<SignupPolicy> SignupAsync(bool configuredOnly = false)
     {
         var stored = await db.Settings.AsNoTracking()
-            .Where(s => !configuredOnly && (s.Name == SignupPolicy.AllowedDomains || s.Name == SignupPolicy.SignupMode || s.Name == SignupPolicy.InviteScope))
+            .Where(s => !configuredOnly && (s.Name == SignupPolicy.AllowedDomains || s.Name == SignupPolicy.SignupMode || s.Name == SignupPolicy.InviteScope || s.Name == SignupPolicy.SignupApproval))
             .ToDictionaryAsync(s => s.Name, s => s.Value);
         IReadOnlyList<string> domains = stored.TryGetValue(SignupPolicy.AllowedDomains, out var named)
             ? System.Text.Json.JsonSerializer.Deserialize<string[]>(named) ?? []
             : (configuration["Authway:Signup:Domains"] ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        return new SignupPolicy(domains, stored.GetValueOrDefault(SignupPolicy.SignupMode), stored.GetValueOrDefault(SignupPolicy.InviteScope));
+        return new SignupPolicy(domains, stored.GetValueOrDefault(SignupPolicy.SignupMode), stored.GetValueOrDefault(SignupPolicy.InviteScope), stored.GetValueOrDefault(SignupPolicy.SignupApproval));
     }
 
     /// <summary>
@@ -216,7 +216,7 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
     /// default is not kept either: a console saves every setting it shows, and one nobody meant to change must not stand in
     /// the way of the installation naming its domains later.
     /// </summary>
-    public async Task SetSignupAsync(IReadOnlyList<string>? domains, string? mode, string? scope)
+    public async Task SetSignupAsync(IReadOnlyList<string>? domains, string? mode, string? scope, string? approval)
     {
         var configured = await SignupAsync(configuredOnly: true);
         if (domains is not null && domains.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(configured.Domains))
@@ -227,12 +227,14 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
         var standard = configured with { Domains = domains ?? configured.Domains };
         mode = mode == standard.Mode ? null : mode;
         scope = scope == standard.Scope ? null : scope;
+        approval = approval == standard.Approval ? null : approval;
 
         foreach (var (name, value) in new[]
         {
             (SignupPolicy.AllowedDomains, domains is null ? null : System.Text.Json.JsonSerializer.Serialize(domains)),
             (SignupPolicy.SignupMode, mode),
             (SignupPolicy.InviteScope, scope),
+            (SignupPolicy.SignupApproval, approval),
         })
         {
             if (value is not null)
@@ -246,6 +248,16 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
             }
         }
     }
+
+    private const string SignupRequestsToldAt = "signup_requests_told_at";
+
+    /// <summary>When the people managers were last mailed that sign-up requests wait.</summary>
+    public async Task<DateTimeOffset?> SignupRequestsToldAtAsync() =>
+        await db.Settings.AsNoTracking().Where(s => s.Name == SignupRequestsToldAt).Select(s => s.Value).FirstOrDefaultAsync() is { } at
+            ? DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+
+    public Task SetSignupRequestsToldAtAsync(DateTimeOffset at) => SetAsync(SignupRequestsToldAt, at.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
 
     private async Task SetAsync(string name, string value)
     {

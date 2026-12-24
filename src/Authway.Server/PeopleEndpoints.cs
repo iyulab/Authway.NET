@@ -22,6 +22,7 @@ internal static class PeopleEndpoints
     private const string Active = "active";
     private const string Suspended = "suspended";
     private const string Invited = "invited";
+    private const string Waiting = "waiting";
 
     /// <summary>The key of <see cref="HttpContext.Items"/> that holds the people manager a call is made by.</summary>
     private const string ManagerItem = "authway.people.manager";
@@ -37,6 +38,8 @@ internal static class PeopleEndpoints
         people.MapPost("/invitations", InvitationEndpoints.CreateAsync).RequireRateLimiting(SignInLimit.InvitationPolicy);
         people.MapPost("/invitations/{id}/resend", InvitationEndpoints.ResendAsync).RequireRateLimiting(SignInLimit.InvitationPolicy);
         people.MapDelete("/invitations/{id}", InvitationEndpoints.RevokeAsync);
+        people.MapPost("/signup-requests/{id}/approve", InvitationEndpoints.ApproveAsync).RequireRateLimiting(SignInLimit.InvitationPolicy);
+        people.MapPost("/signup-requests/{id}/refuse", SignupRequestEndpoints.RefuseAsync);
         var groups = people.MapGroup(string.Empty).AddEndpointFilter(LetGroupsBeEditedAsync);
         groups.MapGet("/groups", GroupEndpoints.ListAsync);
         groups.MapPut("/{id}/groups/{group}", (string id, string group, HttpContext context, People all, Groups inAll, AuditTrail audit) => SetGroupAsync(id, group, true, context, all, inAll, audit));
@@ -116,21 +119,29 @@ internal static class PeopleEndpoints
         });
     }
 
-    /// <summary>The one who asks first, then open invitations, then everyone by name.</summary>
+    /// <summary>The one who asks first, then who waits to be approved, then open invitations, then everyone by name.</summary>
 #pragma warning disable CA1304, CA1311 // ToLower here is the database's lower(), not this process's.
-    private static async Task<IResult> ListAsync(HttpContext context, AuthwayDbContext db, People people, Groups groups, TimeProvider time)
+    private static async Task<IResult> ListAsync(HttpContext context, AuthwayDbContext db, People people, Groups groups, SignupRequests requests, TimeProvider time)
     {
         var query = context.Request.Query;
         var state = query["state"].ToString();
-        if (state is not ("" or Active or Suspended or Invited))
+        if (state is not ("" or Active or Suspended or Invited or Waiting))
         {
-            return Refuse("invalid_request", "state must be one of active, invited, suspended.", "state");
+            return Refuse("invalid_request", "state must be one of active, invited, suspended, waiting.", "state");
         }
 
         var limit = Math.Clamp(int.TryParse(query["limit"], CultureInfo.InvariantCulture, out var l) && l > 0 ? l : DefaultPerPage, 1, MostPerPage);
         var offset = Math.Max(int.TryParse(query["offset"], CultureInfo.InvariantCulture, out var o) ? o : 0, 0);
         var text = query["q"].ToString().Trim().ToLowerInvariant();
         var me = ManagerOf(context)!.Id;
+
+        var waiting = new List<SignupRequest>();
+        if (state is "" or Waiting)
+        {
+            // At most as many as there is room for.
+            waiting = [.. (await requests.Open().OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync())
+                .Where(r => r.NormalizedEmail.Contains(text, StringComparison.Ordinal) || r.Name.Contains(text, StringComparison.OrdinalIgnoreCase))];
+        }
 
         var invitations = new List<Invitation>();
         if (state is "" or Invited)
@@ -146,7 +157,7 @@ internal static class PeopleEndpoints
         if (state.Length > 0)
         {
             var suspended = state == Suspended;
-            accounts = state == Invited ? accounts.Where(u => false) : accounts.Where(u => u.Suspended == suspended);
+            accounts = state is Invited or Waiting ? accounts.Where(u => false) : accounts.Where(u => u.Suspended == suspended);
         }
 
         if (text.Length > 0)
@@ -157,12 +168,12 @@ internal static class PeopleEndpoints
 
         var asker = await accounts.FirstOrDefaultAsync(u => u.Id == me);
         var others = accounts.Where(u => u.Id != me);
-        var lead = (asker is null ? 0 : 1) + invitations.Count;
+        var lead = (asker is null ? 0 : 1) + waiting.Count + invitations.Count;
         var total = lead + await others.CountAsync();
 
         var another = await people.AnotherManagesAsync(me);
         var page = (asker is null ? [] : new[] { View(asker, last: !another) })
-            .Concat(invitations.Select(View)).Skip(offset).Take(limit).ToList();
+            .Concat(waiting.Select(View)).Concat(invitations.Select(View)).Skip(offset).Take(limit).ToList();
         if (page.Count < limit)
         {
             // Whoever asks is an active manager, so of the others none is the last one.
@@ -290,6 +301,9 @@ internal static class PeopleEndpoints
 
     private static Dictionary<string, object?> View(ApplicationUser user, bool last) =>
         Row(user.Id, user.Email, user.DisplayName, user.Suspended ? Suspended : Active, user.PeopleManager, last, user.LastSignInAt, null);
+
+    private static Dictionary<string, object?> View(SignupRequest request) =>
+        Row(request.Id, request.Email, request.Name, Waiting, manager: false, last: false, null, request.ExpiresAt);
 
     private static Dictionary<string, object?> View(Invitation invitation) =>
         Row(invitation.Id, invitation.Email, null, Invited, manager: false, last: false, null, invitation.ExpiresAt);

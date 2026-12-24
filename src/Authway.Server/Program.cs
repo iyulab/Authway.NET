@@ -100,12 +100,14 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AuditTrail>();
 builder.Services.AddHostedService<AuditRetention>();
+builder.Services.AddHostedService<SignupRequestCare>();
 SignInLimit.Add(builder.Services);
 builder.Services.AddSingleton<IFlowStore, MemoryFlowStore>();
 builder.Services.AddScoped<Consents>();
 builder.Services.AddScoped<SignInTickets>();
 builder.Services.AddScoped<People>();
 builder.Services.AddScoped<InstallationSettings>();
+builder.Services.AddScoped<SignupRequests>();
 builder.Services.AddScoped<Groups>();
 builder.Services.AddScoped<TestAccounts>();
 builder.Services.AddSingleton<TestAccountsOption>();

@@ -183,6 +183,190 @@ public abstract partial class ServerTests
         }
     }
 
+    private static Uri RequestsAt(string path = "") => new($"/api/v1/signup-requests{path}", UriKind.Relative);
+
+    private static object Approving(string mode = "domains", string approval = "admin") => new { settings = new { signup_mode = mode, signup_approval = approval } };
+
+    /// <summary>Asks for a link and follows it, as someone who signs up does; the answer is what following it gave.</summary>
+    private static async Task<HttpResponseMessage> ProveAsync(HttpClient browser, MailRecorder recorder, string application, string email)
+    {
+        var sent = recorder.Sent.Count;
+        await AskToSignUpAsync(browser, application, email);
+        var token = TokenIn((await MailedAsync(recorder, sent + 1)).Message);
+        return await browser.PostAsJsonAsync(AcceptAt, new { token, name = "New Colleague" });
+    }
+
+    private static async Task<JsonElement> RequestOfAsync(HttpClient admin, string email) =>
+        (await BodyOfAsync(await admin.GetAsync(RequestsAt("?limit=100")))).GetProperty("signup_requests").EnumerateArray().SingleOrDefault(r => r.GetProperty("email").GetString() == email);
+
+    [Fact]
+    public async Task WhereAnAdministratorApproves_ProvingTheAddressMakesARequest_AndTheApprovalMakesTheAccount()
+    {
+        var recorder = new MailRecorder();
+        var admin = CompanyClient(recorder, admin: true);
+        var browser = CompanyClient(recorder);
+        var application = await RegisterApplicationAsync();
+        var email = NewAddress();
+        try
+        {
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(TheTenant, Approving())).StatusCode);
+
+            await AskToSignUpAsync(browser, application, email);
+            var mailed = (await MailedAsync(recorder)).Message;
+            Assert.Contains("Confirm your address", mailed.Text, StringComparison.Ordinal);
+            var token = TokenIn(mailed);
+            Assert.True((await BodyOfAsync(await browser.GetAsync(ByToken(token)))).GetProperty("invitation").GetProperty("needs_approval").GetBoolean());
+
+            // A password sent all the same makes no account.
+            var asked = await browser.PostAsJsonAsync(AcceptAt, new { token, name = "New Colleague", password = Password });
+            Assert.Equal(HttpStatusCode.Accepted, asked.StatusCode);
+            Assert.Equal("approval_awaited", (await BodyOfAsync(asked)).GetProperty("next").GetString());
+            Assert.Null(await FindAccountAsync(email));
+            await AssertRefusedAsync(await browser.PostAsJsonAsync(AcceptAt, new { token }), HttpStatusCode.BadRequest, "invitation_not_accepted");
+
+            var request = await RequestOfAsync(admin, email);
+            Assert.Equal("New Colleague", request.GetProperty("name").GetString());
+            var id = request.GetProperty("id").GetString();
+            var again = await ProveAsync(browser, recorder, application, email);
+            Assert.Equal(await asked.Content.ReadAsStringAsync(), await again.Content.ReadAsStringAsync());
+            Assert.Equal(id, (await RequestOfAsync(admin, email)).GetProperty("id").GetString());
+
+            var sent = recorder.Sent.Count;
+            var approved = await admin.PostAsJsonAsync(RequestsAt($"/{id}/approve"), new { message = "Welcome in" });
+            Assert.Equal(HttpStatusCode.Created, approved.StatusCode);
+            Assert.Equal(id, (await BodyOfAsync(approved)).GetProperty("invitation").GetProperty("signup_request_id").GetString());
+            var (recipient, message) = await MailedAsync(recorder, sent + 1);
+            Assert.Equal(email, recipient);
+            Assert.Contains("was approved", message.Text, StringComparison.Ordinal);
+            Assert.Contains("Welcome in", message.Text, StringComparison.Ordinal);
+            await AssertRefusedAsync(await admin.PostAsync(RequestsAt($"/{id}/approve"), null), HttpStatusCode.Conflict, "signup_request_answered");
+
+            // An approval outlives neither the closing of sign-up nor the person's use of it.
+            var link = TokenIn(message);
+            await admin.PutAsJsonAsync(TheTenant, Approving(mode: "closed"));
+            await AssertRefusedAsync(await browser.PostAsJsonAsync(AcceptAt, new { token = link, password = Password }), HttpStatusCode.BadRequest, "email_domain_not_allowed");
+            await admin.PutAsJsonAsync(TheTenant, Approving());
+            Assert.Equal(HttpStatusCode.OK, (await browser.PostAsJsonAsync(AcceptAt, new { token = link, password = Password })).StatusCode);
+            Assert.True((await FindAccountAsync(email))!.EmailConfirmed);
+        }
+        finally
+        {
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(TheTenant, new { settings = new { } })).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task SomeoneInvited_NeedsNoApproval_AndInvitingWhoWaits_IsTheAnswer()
+    {
+        var recorder = new MailRecorder();
+        var admin = CompanyClient(recorder, admin: true);
+        var browser = CompanyClient(recorder);
+        var application = await RegisterApplicationAsync();
+        var email = NewAddress();
+        try
+        {
+            await admin.PutAsJsonAsync(TheTenant, Approving());
+            Assert.Equal(HttpStatusCode.Accepted, (await ProveAsync(browser, recorder, application, email)).StatusCode);
+
+            // An account made another way answers it as well, and takes it along when it goes.
+            var made = await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users", UriKind.Relative), new { email, name = "Mina" }));
+            Assert.Equal(JsonValueKind.Undefined, (await RequestOfAsync(admin, email)).ValueKind);
+            (await admin.DeleteAsync(new Uri($"/api/v1/users/{made.GetProperty("user").GetProperty("id").GetString()}", UriKind.Relative))).EnsureSuccessStatusCode();
+            Assert.Equal(JsonValueKind.Undefined, (await RequestOfAsync(admin, email)).ValueKind);
+
+            Assert.Equal(HttpStatusCode.Accepted, (await ProveAsync(browser, recorder, application, email)).StatusCode);
+            var id = (await RequestOfAsync(admin, email)).GetProperty("id").GetString();
+            var sent = recorder.Sent.Count;
+            Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync(Invitations, new { email })).StatusCode);
+            await MailedAsync(recorder, sent + 1);
+            Assert.Equal("approved", (await BodyOfAsync(await admin.GetAsync(RequestsAt($"/{id}")))).GetProperty("signup_request").GetProperty("status").GetString());
+
+            // They sign up again instead of opening the invitation: the invitation is used with it.
+            await AskToSignUpAsync(browser, application, email);
+            var token = TokenIn((await MailedAsync(recorder, sent + 2)).Message);
+            Assert.False((await BodyOfAsync(await browser.GetAsync(ByToken(token)))).GetProperty("invitation").TryGetProperty("needs_approval", out _));
+            Assert.Equal(HttpStatusCode.OK, (await browser.PostAsJsonAsync(AcceptAt, new { token, password = Password })).StatusCode);
+            using var scope = server.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AuthwayDbContext>();
+            Assert.False(await db.Invitations.AnyAsync(i => i.Email == email && i.Status == Invitation.Pending));
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync(TheTenant, new { settings = new { } });
+        }
+    }
+
+    [Fact]
+    public async Task ARefusal_IsNotTold_AndStandsForAMonth()
+    {
+        var recorder = new MailRecorder();
+        var admin = CompanyClient(recorder, admin: true);
+        var browser = CompanyClient(recorder);
+        var application = await RegisterApplicationAsync();
+        var email = NewAddress();
+        try
+        {
+            await admin.PutAsJsonAsync(TheTenant, Approving());
+            var first = await ProveAsync(browser, recorder, application, email);
+            var id = (await RequestOfAsync(admin, email)).GetProperty("id").GetString();
+            var sent = recorder.Sent.Count;
+            Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync(RequestsAt($"/{id}/refuse"), null)).StatusCode);
+            await AssertNothingMailedAsync(recorder, sent);
+
+            var again = await ProveAsync(browser, recorder, application, email);
+            Assert.Equal(await first.Content.ReadAsStringAsync(), await again.Content.ReadAsStringAsync());
+            Assert.Equal(JsonValueKind.Undefined, (await RequestOfAsync(admin, email)).ValueKind);
+            Assert.Equal("refused", (await BodyOfAsync(await admin.GetAsync(RequestsAt($"/{id}")))).GetProperty("signup_request").GetProperty("status").GetString());
+
+            using var scope = server.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AuthwayDbContext>();
+            await db.SignupRequests.Where(r => r.Email == email).ExecuteUpdateAsync(set => set.SetProperty(r => r.AnsweredAt, DateTimeOffset.UtcNow.AddDays(-31)));
+            await ProveAsync(browser, recorder, application, email);
+            Assert.Equal("waiting", (await RequestOfAsync(admin, email)).GetProperty("status").GetString());
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync(TheTenant, new { settings = new { } });
+        }
+    }
+
+    [Fact]
+    public async Task ThePeopleManagers_AreMailedOnceADay_AndAnswerOnTheirPage()
+    {
+        var recorder = new MailRecorder();
+        var admin = CompanyClient(recorder, admin: true);
+        var browser = CompanyClient(recorder);
+        var (application, manager, token) = await ManagerAsync();
+        var (first, second) = (NewAddress(), NewAddress());
+        using var scope = server.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthwayDbContext>();
+        try
+        {
+            await db.Settings.Where(s => s.Name == "signup_requests_told_at").ExecuteDeleteAsync();
+            await admin.PutAsJsonAsync(TheTenant, Approving());
+            await ProveAsync(browser, recorder, application, first);
+            await MailedAsync(recorder, 2);
+            var told = recorder.Sent.Single(m => m.Recipient == manager).Message;
+            Assert.Contains($"/people?client_id={application}", told.Text, StringComparison.Ordinal);
+
+            var sent = recorder.Sent.Count;
+            await ProveAsync(browser, recorder, application, second);
+            await AssertNothingMailedAsync(recorder, sent + 1);
+
+            var row = await PersonInListAsync(token, first);
+            Assert.Equal("waiting", row.GetProperty("state").GetString());
+            Assert.Equal("New Colleague", row.GetProperty("name").GetString());
+            var id = row.GetProperty("id").GetString();
+            Assert.Equal(HttpStatusCode.OK, (await AsAsync(token, HttpMethod.Post, PeopleAt($"/signup-requests/{id}/refuse"))).StatusCode);
+            await AssertRefusedAsync(await AsAsync(token, HttpMethod.Post, PeopleAt($"/signup-requests/{id}/approve")), HttpStatusCode.Conflict, "signup_request_answered");
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync(TheTenant, new { settings = new { } });
+            await MarkAsync(manager, false);
+        }
+    }
+
     [Fact]
     public async Task SavingTheSettingsAsTheyAre_DoesNotKeepTheDomainsFromBeingNamedLater()
     {
@@ -200,6 +384,7 @@ public abstract partial class ServerTests
     [Theory]
     [InlineData("""{"signup_mode":"open"}""", "settings.signup_mode")]
     [InlineData("""{"invite_scope":"none"}""", "settings.invite_scope")]
+    [InlineData("""{"signup_approval":"sometimes"}""", "settings.signup_approval")]
     [InlineData("""{"signup_mode":7}""", "settings.signup_mode")]
     [InlineData("""{"allowed_domains":["not a domain"]}""", "settings.allowed_domains")]
     [InlineData("""{"allowed_domains":"example.test"}""", "settings.allowed_domains")]

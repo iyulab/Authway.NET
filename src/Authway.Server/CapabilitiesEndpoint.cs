@@ -11,6 +11,9 @@ internal static class CapabilitiesEndpoint
     /// <summary>Who may sign up without an invitation: no one, or the people of the company's email domains.</summary>
     private static readonly string[] SignupModes = [SignupPolicy.Closed, SignupPolicy.OfDomains];
 
+    /// <summary>Whether signing up is enough, or an administrator approves each person.</summary>
+    private static readonly string[] SignupApprovals = [SignupPolicy.Auto, SignupPolicy.ByAdmin];
+
     public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", (HttpContext context, Passkeys.RelyingParty relyingParty, TestAccountsOption testAccounts) => Results.Json(
         new Dictionary<string, object>
         {
@@ -19,6 +22,7 @@ internal static class CapabilitiesEndpoint
             ["magic_link"] = false,
             ["mfa"] = Array.Empty<string>(),
             ["signup_modes"] = SignupModes,
+            ["signup_approvals"] = SignupApprovals,
             ["signup_link"] = true,
             ["account_deletion"] = false,
             ["custom_claims"] = false,

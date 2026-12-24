@@ -8,6 +8,7 @@ using Authway.Server.Mail;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using OpenIddict.Abstractions;
 using static Authway.Server.AdminRequest;
 
@@ -86,11 +87,8 @@ internal static partial class InvitationEndpoints
         AuthwayDbContext db,
         UserManager<ApplicationUser> users,
         IOpenIddictApplicationManager applications,
-        IMailSender mail,
-        IConfiguration configuration,
-        ILoggerFactory logs,
-        TimeProvider time,
-        AuditTrail audit)
+        SignupRequests requests,
+        TimeProvider time)
     {
         var (body, bad) = await ReadBodyAsync(context.Request);
         if (bad is not null)
@@ -145,13 +143,93 @@ internal static partial class InvitationEndpoints
             return Problems.Refuse(StatusCodes.Status409Conflict, "invitation_already_pending", "That address has already been invited.", field: "email");
         }
 
+        // Inviting someone who waits for an approval is the answer.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await requests.InvitedAsync(normalized);
+        return await IssueAsync(context, email!, String(body.Value, "message"), clientId, locale, answers: null, transaction);
+    }
+
+    /// <summary>
+    /// Answers a sign-up request yes, with an invitation: the same as inviting, for the one who does it and in the audit log.
+    /// </summary>
+    internal static async Task<IResult> ApproveAsync(
+        string id, HttpContext context, AuthwayDbContext db, UserManager<ApplicationUser> users, IOpenIddictApplicationManager applications, SignupRequests requests, InstallationSettings settings, TimeProvider time)
+    {
+        var (body, bad) = await ReadOptionalBodyAsync(context.Request);
+        if (bad is not null)
+        {
+            return bad;
+        }
+
+        var message = body is { } sent ? String(sent, "message") : null;
+        if (message is { Length: > MessageLimit })
+        {
+            return Refuse("invalid_request", $"message must be at most {MessageLimit} characters", "message");
+        }
+
+        var (request, refusal) = await SignupRequestEndpoints.FindAsync(id, context, requests);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
+        // The mail is in the language the person read, unless the one who approves names another.
+        var locale = request!.Locale;
+        if (body is { } json && String(json, "locale") is { Length: > 0 } || body is { } odd && odd.TryGetProperty("locale", out var named) && named.ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
+        {
+            (locale, var badLocale) = MailLocale(context, body);
+            if (badLocale is not null)
+            {
+                return badLocale;
+            }
+        }
+
+        if (SignupRequests.StatusOf(request, time.GetUtcNow()) != SignupRequest.Waiting)
+        {
+            return SignupRequestEndpoints.Answered();
+        }
+
+        if (await users.FindByEmailAsync(request.Email) is not null)
+        {
+            return Problems.Refuse(StatusCodes.Status409Conflict, "user_already_member", "That address already has an account.");
+        }
+
+        if (!(await settings.SignupAsync()).AllowsSignup(request.Email))
+        {
+            return Problems.Refuse(StatusCodes.Status409Conflict, "signup_not_allowed", "This installation no longer lets that address sign up.");
+        }
+
+        // The answer and the invitation it is stand or fall together.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        if (!await requests.AnswerAsync(request.Id, SignupRequest.Approved))
+        {
+            return SignupRequestEndpoints.Answered();
+        }
+
+        // One open invitation is enough.
+        var now = time.GetUtcNow();
+        await db.Invitations.Where(i => i.NormalizedEmail == request.NormalizedEmail && !i.SelfRequested && i.Status == Invitation.Pending)
+            .ExecuteUpdateAsync(set => set.SetProperty(i => i.Status, Invitation.Revoked).SetProperty(i => i.UpdatedAt, now));
+        var clientId = request.ClientId is { } from && await applications.FindByClientIdAsync(from) is not null ? from : null;
+        return await IssueAsync(context, request.Email, message, clientId, locale, request.Id, transaction);
+    }
+
+    /// <summary>Makes an invitation, records and mails it. The caller has checked who may be invited.</summary>
+    private static async Task<IResult> IssueAsync(HttpContext context, string email, string? message, string? clientId, string locale, Guid? answers, IDbContextTransaction transaction)
+    {
+        var services = context.RequestServices;
+        var db = services.GetRequiredService<AuthwayDbContext>();
+        var mail = services.GetRequiredService<IMailSender>();
+        var configuration = services.GetRequiredService<IConfiguration>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var token = NewToken();
         var invitation = new Invitation
         {
             Id = Guid.NewGuid(),
-            Email = email!,
-            NormalizedEmail = normalized,
-            Message = NullIfEmpty(String(body.Value, "message")),
+            Email = email,
+            NormalizedEmail = Normalize(email),
+            Message = NullIfEmpty(message),
+            SignupRequestId = answers,
             // A person is named by their name or address; the administration key is no one.
             InviterName = PeopleEndpoints.ManagerOf(context) is { } manager ? manager.DisplayName ?? manager.Email! : SystemInviter,
             ClientId = NullIfEmpty(clientId),
@@ -164,17 +242,13 @@ internal static partial class InvitationEndpoints
         };
         db.Invitations.Add(invitation);
         await db.SaveChangesAsync();
-        await RecordAsync(audit, context, AuditActions.InvitationCreated, invitation);
+        await transaction.CommitAsync();
+        await RecordAsync(services.GetRequiredService<AuditTrail>(), context, AuditActions.InvitationCreated, invitation);
 
+        var applications = services.GetRequiredService<IOpenIddictApplicationManager>();
         var created = new Dictionary<string, object>
         {
-            ["invitation"] = new Dictionary<string, object>
-            {
-                ["id"] = invitation.Id.ToString(),
-                ["email"] = invitation.Email,
-                ["status"] = Invitation.Pending,
-                ["expires_at"] = Iso(invitation.ExpiresAt),
-            },
+            ["invitation"] = await ToJsonAsync(applications, invitation, await services.GetRequiredService<InstallationSettings>().NameAsync(), now),
         };
         if (!mail.Sends)
         {
@@ -182,7 +256,7 @@ internal static partial class InvitationEndpoints
         }
         else
         {
-            var mailed = await TryMailAsync(mail, invitation, token, locale, context, configuration, logs);
+            var mailed = await TryMailAsync(mail, invitation, token, locale, context, configuration, services.GetRequiredService<ILoggerFactory>());
             created["message"] = mailed ? "Invitation created and emailed." : "Invitation created, but the email could not be sent; resend it once mail works.";
         }
 
@@ -376,6 +450,9 @@ internal static partial class InvitationEndpoints
                     ["inviterName"] = invitation.InviterName,
                     ["tenantName"] = await context.RequestServices.GetRequiredService<InstallationSettings>().NameAsync(),
                     ["message"] = invitation.Message,
+                    // The person asked for the account: the mail says how to finish.
+                    ["signUp"] = invitation.SignupRequestId is not null,
+                    ["approved"] = invitation.SignupRequestId is not null,
                 });
             await mail.SendAsync(invitation.Email, message, context.RequestAborted);
             return true;
@@ -407,6 +484,11 @@ internal static partial class InvitationEndpoints
             ["created_at"] = Iso(invitation.CreatedAt),
             ["updated_at"] = Iso(invitation.UpdatedAt),
         };
+        if (invitation.SignupRequestId is { } request)
+        {
+            json["signup_request_id"] = request.ToString();
+        }
+
         if (invitation.Message is not null)
         {
             json["message"] = invitation.Message;

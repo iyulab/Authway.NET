@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224132326_AddGroupsAndTestAccounts";
+    public override string LastMigrationId => "20261224142602_AddSignupRequests";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -329,6 +329,9 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("SelfRequested")
                     .HasColumnType("boolean");
 
+                b.Property<Guid?>("SignupRequestId")
+                    .HasColumnType("uuid");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasMaxLength(16)
@@ -444,6 +447,58 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.ToTable("sign_in_tickets");
+            });
+
+        modelBuilder.Entity("Authway.Data.SignupRequest", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("AnsweredAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ClientId")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(320)
+                    .HasColumnType("character varying(320)");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Locale")
+                    .IsRequired()
+                    .HasMaxLength(35)
+                    .HasColumnType("character varying(35)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("NormalizedEmail")
+                    .IsRequired()
+                    .HasMaxLength(320)
+                    .HasColumnType("character varying(320)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedEmail")
+                    .IsUnique();
+
+                b.ToTable("signup_requests");
             });
 
         modelBuilder.Entity("Authway.Data.TestAccount", b =>

@@ -27,6 +27,9 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
     /// <summary>The invitations to sign up.</summary>
     public DbSet<Invitation> Invitations => Set<Invitation>();
 
+    /// <summary>The people who wait for an account to be approved.</summary>
+    public DbSet<SignupRequest> SignupRequests => Set<SignupRequest>();
+
     /// <summary>The links mailed to prove an address or to choose a new password.</summary>
     public DbSet<EmailToken> EmailTokens => Set<EmailToken>();
 
@@ -95,6 +98,20 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
             invitation.Property(i => i.Status).HasMaxLength(16);
             invitation.HasIndex(i => i.TokenHash).IsUnique();
             invitation.HasIndex(i => new { i.NormalizedEmail, i.Status });
+        });
+
+        builder.Entity<SignupRequest>(request =>
+        {
+            request.ToTable("signup_requests");
+            request.HasKey(r => r.Id);
+            request.Property(r => r.Email).HasMaxLength(320);
+            request.Property(r => r.NormalizedEmail).HasMaxLength(320);
+            request.Property(r => r.Name).HasMaxLength(200);
+            request.Property(r => r.ClientId).HasMaxLength(256);
+            request.Property(r => r.Locale).HasMaxLength(35);
+            request.Property(r => r.Status).HasMaxLength(16);
+            // An address has one request.
+            request.HasIndex(r => r.NormalizedEmail).IsUnique();
         });
 
         builder.Entity<EmailToken>(token =>
