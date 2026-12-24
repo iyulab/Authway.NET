@@ -112,7 +112,7 @@ internal static class PeopleEndpoints
         {
             // Few are open at a time, and whether one is depends on the time of the question.
             var now = time.GetUtcNow();
-            invitations = [.. (await db.Invitations.AsNoTracking().Where(i => i.Status == Invitation.Pending).ToListAsync())
+            invitations = [.. (await db.Invitations.AsNoTracking().Where(i => i.Status == Invitation.Pending && !i.SelfRequested).ToListAsync())
                 .Where(i => i.ExpiresAt > now && i.NormalizedEmail.Contains(text, StringComparison.Ordinal))
                 .OrderBy(i => i.NormalizedEmail, StringComparer.Ordinal)];
         }

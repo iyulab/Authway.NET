@@ -14,7 +14,7 @@ using static Authway.Server.AdminRequest;
 namespace Authway.Server;
 
 /// <summary>
-/// Invitations (<c>/api/v1/invitations</c>): onboarding here is by invitation only, so an administrator
+/// Invitations (<c>/api/v1/invitations</c>): an administrator
 /// invites an address and the person follows the mailed link to choose a password. Only the hash of the
 /// link's token is kept. An invitation that is pending past its expiry reads as expired.
 /// </summary>
@@ -62,7 +62,7 @@ internal static partial class InvitationEndpoints
 
         // The set is read and filtered here: whether one is expired depends on the time of the question.
         var now = time.GetUtcNow();
-        var all = (await db.Invitations.AsNoTracking().ToListAsync()).Where(i => status.Length == 0 || StatusOf(i, now) == status).ToList();
+        var all = (await db.Invitations.AsNoTracking().Where(i => !i.SelfRequested).ToListAsync()).Where(i => status.Length == 0 || StatusOf(i, now) == status).ToList();
         var page = all.OrderByDescending(i => i.CreatedAt).Skip(offset).Take(limit).ToList();
 
         var name = await settings.NameAsync();
@@ -132,9 +132,14 @@ internal static partial class InvitationEndpoints
             return Problems.Refuse(StatusCodes.Status409Conflict, "user_already_member", "That address already has an account.", field: "email");
         }
 
+        if (!(await context.RequestServices.GetRequiredService<InstallationSettings>().SignupAsync()).AllowsInviting(email!))
+        {
+            return Refuse("email_domain_not_allowed", "That address is not in a domain this installation allows inviting.", "email");
+        }
+
         var normalized = Normalize(email!);
         var now = time.GetUtcNow();
-        var open = await db.Invitations.Where(i => i.NormalizedEmail == normalized && i.Status == Invitation.Pending && i.ExpiresAt > now).AnyAsync();
+        var open = await db.Invitations.Where(i => i.NormalizedEmail == normalized && !i.SelfRequested && i.Status == Invitation.Pending && i.ExpiresAt > now).AnyAsync();
         if (open)
         {
             return Problems.Refuse(StatusCodes.Status409Conflict, "invitation_already_pending", "That address has already been invited.", field: "email");
@@ -291,7 +296,7 @@ internal static partial class InvitationEndpoints
             return (null, Refuse("invalid_request", "The invitation id is not valid."));
         }
 
-        var invitation = await (track ? db.Invitations : db.Invitations.AsNoTracking()).FirstOrDefaultAsync(i => i.Id == key);
+        var invitation = await (track ? db.Invitations : db.Invitations.AsNoTracking()).FirstOrDefaultAsync(i => i.Id == key && !i.SelfRequested);
         return invitation is null
             ? (null, Problems.Refuse(StatusCodes.Status404NotFound, "not_found", "There is no such invitation."))
             : (invitation, null);
@@ -331,8 +336,10 @@ internal static partial class InvitationEndpoints
     /// <summary>The address of the screen that accepts the invitation with this token; none where no link can be made (EmailEndpoints.LinkBase).</summary>
     private static string? AcceptLink(HttpContext context, IConfiguration configuration, string token) =>
         EmailEndpoints.LinkBase(context, configuration, context.RequestServices.GetRequiredService<IHostEnvironment>()) is { } baseUrl
-            ? $"{baseUrl}/invitation/accept?token={Uri.EscapeDataString(token)}"
+            ? AcceptLinkAt(baseUrl, token)
             : null;
+
+    internal static string AcceptLinkAt(string baseUrl, string token) => $"{baseUrl}/invitation/accept?token={Uri.EscapeDataString(token)}";
 
     /// <summary>
     /// For an installation that sends no mail: the link goes to the administrator, this once — the token is kept only as a

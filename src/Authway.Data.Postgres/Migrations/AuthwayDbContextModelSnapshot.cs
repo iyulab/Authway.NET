@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224050707_AddPeopleManagers";
+    public override string LastMigrationId => "20261224095851_AddSelfRequestedInvitations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -272,6 +272,9 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(320)
                     .HasColumnType("character varying(320)");
+
+                b.Property<bool>("SelfRequested")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("Status")
                     .IsRequired()

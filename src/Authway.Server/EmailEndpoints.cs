@@ -79,7 +79,7 @@ internal static partial class EmailEndpoints
         var message = purpose == EmailToken.Verification ? VerificationRequested : PasswordResetRequested;
         return string.IsNullOrEmpty(clientId)
             ? Results.Json(new { message })
-            : Results.Json(new { message, signup_mode = CapabilitiesEndpoint.InviteOnlySignup });
+            : Results.Json(new { message, signup_mode = (await SignUp.OfferedAsync(context)).Mode });
     }
 
     /// <summary>

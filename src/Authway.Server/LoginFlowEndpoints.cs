@@ -55,7 +55,7 @@ internal static partial class LoginFlowEndpoints
         return methods;
     }
 
-    private static IResult SignInMethodNotAllowed() =>
+    internal static IResult SignInMethodNotAllowed() =>
         Problems.Refuse(StatusCodes.Status403Forbidden, "sign_in_method_not_allowed", "This sign-in method is not available for this application.");
 
     private static async Task<IResult> GetAsync(string flow, HttpContext context, IFlowStore store, IOpenIddictApplicationManager applications)
@@ -75,14 +75,19 @@ internal static partial class LoginFlowEndpoints
             return Results.Json(new Redirect("redirect", open!.ContinueTo), LoginFlowJson.Options);
         }
 
+        var methods = await SignInMethodsAsync(context, applications, open!.ClientId);
+        var signup = await SignUp.OfferedAsync(context);
+        var signsUp = signup.Mode != SignupPolicy.Closed;
         return Results.Json(new LoginForm(
             "form",
-            open!.Id,
+            open.Id,
             open.ClientName,
             await ClientEndpoints.LogoOfAsync(applications, open.ClientId),
             open.RequestedScope,
-            new LoginFormClient(open.ClientId, await SignInMethodsAsync(context, applications, open.ClientId)),
-            CapabilitiesEndpoint.InviteOnlySignup,
+            new LoginFormClient(open.ClientId, methods),
+            signup.Mode,
+            signsUp ? signup.Domains : null,
+            signsUp && methods.Contains(PasswordMethod) ? true : null,
             HintsOf(open)), LoginFlowJson.Options);
     }
 
@@ -313,5 +318,7 @@ internal static partial class LoginFlowEndpoints
         IReadOnlyList<string> RequestedScope,
         LoginFormClient Client,
         string SignupMode,
+        IReadOnlyList<string>? SignupDomains,
+        bool? SignupLink,
         LoginFormHints? Hints);
 }

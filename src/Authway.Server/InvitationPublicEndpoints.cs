@@ -51,6 +51,11 @@ internal static class InvitationPublicEndpoints
             ["inviter_name"] = invitation.InviterName,
             ["expires_at"] = invitation.ExpiresAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
         };
+        if (invitation.SelfRequested)
+        {
+            shown["self_requested"] = true;
+        }
+
         if (invitation.Message is not null)
         {
             shown["message"] = invitation.Message;
@@ -64,7 +69,7 @@ internal static class InvitationPublicEndpoints
         return Results.Json(new Dictionary<string, object?> { ["invitation"] = shown, ["password_min_length"] = PasswordMinLength });
     }
 
-    private static async Task<IResult> AcceptAsync(HttpContext context, AuthwayDbContext db, UserManager<ApplicationUser> users, TimeProvider time, AuditTrail audit)
+    private static async Task<IResult> AcceptAsync(HttpContext context, AuthwayDbContext db, UserManager<ApplicationUser> users, InstallationSettings settings, TimeProvider time, AuditTrail audit)
     {
         var (body, bad) = await ReadBodyAsync(context.Request);
         if (bad is not null)
@@ -91,6 +96,13 @@ internal static class InvitationPublicEndpoints
         var invitation = await FindByTokenAsync(db, token);
         var now = time.GetUtcNow();
 
+        // A link sent before the installation narrowed whom it takes in makes no account any more.
+        if (invitation is not null && await settings.SignupAsync() is var policy
+            && !(invitation.SelfRequested ? policy.AllowsSignup(invitation.Email) : policy.AllowsInviting(invitation.Email)))
+        {
+            return Refuse("email_domain_not_allowed", "This installation no longer makes accounts for that address.");
+        }
+
         // The invitation is claimed first, in one statement that only a pending, unexpired one satisfies,
         // so that two answers to the same link make one account.
         var claimed = invitation is null ? 0 : await db.Invitations
@@ -114,7 +126,7 @@ internal static class InvitationPublicEndpoints
 
         await db.Invitations.Where(i => i.Id == invitation.Id).ExecuteUpdateAsync(set => set.SetProperty(i => i.AcceptedBy, account.Id));
         await audit.RecordAsync(context, AuditActions.UserCreated, "user", account.Id.ToString(), actorId: account.Id, actorEmail: account.Email,
-            details: new Dictionary<string, object?> { ["via"] = "invitation" });
+            details: new Dictionary<string, object?> { ["via"] = invitation.SelfRequested ? "sign_up" : "invitation" });
         return Results.Json(new Dictionary<string, object>
         {
             ["message"] = "Invitation accepted.",

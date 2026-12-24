@@ -254,6 +254,7 @@ app.MapMethods("/connect/logout", [HttpMethods.Get, HttpMethods.Post], EndSessio
 CapabilitiesEndpoint.Map(app);
 BootstrapConfig.Map(app);
 LoginFlowEndpoints.Map(app);
+SignUp.Map(app);
 LogoutFlowEndpoints.Map(app);
 ConsentFlowEndpoints.Map(app);
 AdminEndpoints.Map(app);

@@ -34,6 +34,9 @@ internal static class TenantEndpoints
         }
 
         bool? automation = null;
+        IReadOnlyList<string>? domains = null;
+        string? mode = null;
+        string? scope = null;
         string? name = null;
         foreach (var field in body!.Value.EnumerateObject())
         {
@@ -58,10 +61,45 @@ internal static class TenantEndpoints
                 return Refuse("invalid_request", "settings is an object.", "settings");
             }
 
-            // The settings replace the whole object: one that is left out is off.
+            // The settings replace the whole object: one that is left out is its default.
             automation = false;
             foreach (var setting in field.Value.EnumerateObject())
             {
+                var at = $"settings.{setting.Name}";
+                if (setting.Name == SignupPolicy.AllowedDomains)
+                {
+                    if (setting.Value.ValueKind == JsonValueKind.Null)
+                    {
+                        continue;
+                    }
+
+                    if (setting.Value.ValueKind != JsonValueKind.Array
+                        || setting.Value.EnumerateArray().Any(d => d.ValueKind != JsonValueKind.String || !SignupPolicy.IsDomain(d.GetString()!)))
+                    {
+                        return Refuse("invalid_request", $"{setting.Name} is a list of email domains, like example.com.", at);
+                    }
+
+                    domains = [.. setting.Value.EnumerateArray().Select(d => d.GetString()!.ToLowerInvariant()).Distinct()];
+                    continue;
+                }
+
+                if (setting.Name is SignupPolicy.SignupMode or SignupPolicy.InviteScope)
+                {
+                    string[] offered = setting.Name == SignupPolicy.SignupMode ? [SignupPolicy.Closed, SignupPolicy.OfDomains] : [SignupPolicy.OfDomains, SignupPolicy.Any];
+                    var value = setting.Value.ValueKind == JsonValueKind.String ? setting.Value.GetString() : "?";
+                    if (value is { Length: > 0 } && !offered.Contains(value))
+                    {
+                        return Refuse("invalid_request", $"{setting.Name} is one of: {string.Join(", ", offered)}.", at);
+                    }
+
+                    if (value is { Length: > 0 })
+                    {
+                        (mode, scope) = setting.Name == SignupPolicy.SignupMode ? (value, scope) : (mode, value);
+                    }
+
+                    continue;
+                }
+
                 if (setting.Name != InstallationSettings.AutomationAccounts)
                 {
                     return Refuse("invalid_request", $"This installation does not keep the setting {setting.Name}.", $"settings.{setting.Name}");
@@ -76,6 +114,15 @@ internal static class TenantEndpoints
             }
         }
 
+        if (automation is not null && domains is not { Count: > 0 } && (domains is not null || (await settings.SignupAsync(configuredOnly: true)).Domains.Count == 0))
+        {
+            // Naming no domain and speaking of them contradict each other.
+            if (mode == SignupPolicy.OfDomains || scope == SignupPolicy.OfDomains)
+            {
+                return Refuse("invalid_request", "allowed_domains has to name at least one, as signup_mode or invite_scope is domains.", $"settings.{SignupPolicy.AllowedDomains}");
+            }
+        }
+
         if (name is not null)
         {
             await settings.SetNameAsync(name);
@@ -84,6 +131,7 @@ internal static class TenantEndpoints
         if (automation is { } on)
         {
             await settings.SetAutomationAccountsAsync(on);
+            await settings.SetSignupAsync(domains, mode, scope);
         }
 
         await audit.RecordAsync(context, AuditActions.TenantUpdated, "tenant", AdminEndpoints.DefaultTenantId.ToString());
@@ -99,16 +147,23 @@ internal static class TenantEndpoints
             ? null
             : Problems.Refuse(StatusCodes.Status404NotFound, "not_found", "There is no such tenant.");
 
-    private static async Task<Dictionary<string, object>> ToJsonAsync(InstallationSettings settings) => new()
+    private static async Task<Dictionary<string, object>> ToJsonAsync(InstallationSettings settings)
     {
-        ["id"] = AdminEndpoints.DefaultTenantId.ToString(),
-        ["name"] = await settings.NameAsync(),
-        ["slug"] = "default",
-        ["active"] = true,
-        ["is_system"] = false,
-        ["settings"] = new Dictionary<string, object>
+        var signup = await settings.SignupAsync();
+        return new()
         {
-            [InstallationSettings.AutomationAccounts] = await settings.AutomationAccountsAsync(),
-        },
-    };
+            ["id"] = AdminEndpoints.DefaultTenantId.ToString(),
+            ["name"] = await settings.NameAsync(),
+            ["slug"] = "default",
+            ["active"] = true,
+            ["is_system"] = false,
+            ["settings"] = new Dictionary<string, object>
+            {
+                [InstallationSettings.AutomationAccounts] = await settings.AutomationAccountsAsync(),
+                [SignupPolicy.AllowedDomains] = signup.Domains,
+                [SignupPolicy.SignupMode] = signup.Mode,
+                [SignupPolicy.InviteScope] = signup.Scope,
+            },
+        };
+    }
 }

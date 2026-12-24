@@ -8,13 +8,8 @@ namespace Authway.Server;
 /// </summary>
 internal static class CapabilitiesEndpoint
 {
-    /// <summary>
-    /// How a person comes to have an account here: by an invitation, and no other way (the contract's
-    /// <c>SignupMode</c>). The sign-in screen is told so, to say it to someone who cannot sign in.
-    /// </summary>
-    internal const string InviteOnlySignup = "invite_only";
-
-    private static readonly string[] SignupModes = [InviteOnlySignup];
+    /// <summary>Who may sign up without an invitation: no one, or the people of the company's email domains.</summary>
+    private static readonly string[] SignupModes = [SignupPolicy.Closed, SignupPolicy.OfDomains];
 
     public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", (HttpContext context, Passkeys.RelyingParty relyingParty) => Results.Json(
         new Dictionary<string, object>
@@ -24,6 +19,7 @@ internal static class CapabilitiesEndpoint
             ["magic_link"] = false,
             ["mfa"] = Array.Empty<string>(),
             ["signup_modes"] = SignupModes,
+            ["signup_link"] = true,
             ["account_deletion"] = false,
             ["custom_claims"] = false,
             ["backchannel_logout"] = false,

@@ -36,6 +36,12 @@ public class Invitation
     /// </summary>
     public bool HandedOver { get; set; }
 
+    /// <summary>
+    /// The person asked for the link themselves, at the sign-in screen, as someone the installation lets sign up: no one
+    /// invited them, so it is not among the invitations an administrator sees.
+    /// </summary>
+    public bool SelfRequested { get; set; }
+
     /// <summary><see cref="Pending"/>, <see cref="Accepted"/> or <see cref="Revoked"/>; one that is pending past <see cref="ExpiresAt"/> is expired.</summary>
     public required string Status { get; set; }
 

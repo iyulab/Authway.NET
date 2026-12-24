@@ -162,7 +162,7 @@ internal sealed class TicketSignIns(TimeProvider time)
 }
 
 /// <summary>The settings an administrator keeps for the installation, the contract's tenant settings.</summary>
-internal sealed class InstallationSettings(AuthwayDbContext db)
+internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration configuration)
 {
     /// <summary>Administrators may create accounts a program operates. Off unless an administrator turned it on.</summary>
     public const string AutomationAccounts = "automation_accounts";
@@ -185,6 +185,59 @@ internal sealed class InstallationSettings(AuthwayDbContext db)
     }
 
     public Task SetNameAsync(string name) => SetAsync(NameSetting, System.Text.Json.JsonSerializer.Serialize(name));
+
+    /// <summary>
+    /// Who may sign up and who may be invited. Until an administrator says otherwise, the domains are the ones the
+    /// installation is configured with (<c>Authway:Signup:Domains</c>), the people of those domains sign up by themselves,
+    /// and an administrator may invite anyone.
+    /// </summary>
+    /// <param name="configuredOnly">Only what the installation is configured with, whatever an administrator said.</param>
+    public async Task<SignupPolicy> SignupAsync(bool configuredOnly = false)
+    {
+        var stored = await db.Settings.AsNoTracking()
+            .Where(s => !configuredOnly && (s.Name == SignupPolicy.AllowedDomains || s.Name == SignupPolicy.SignupMode || s.Name == SignupPolicy.InviteScope))
+            .ToDictionaryAsync(s => s.Name, s => s.Value);
+        IReadOnlyList<string> domains = stored.TryGetValue(SignupPolicy.AllowedDomains, out var named)
+            ? System.Text.Json.JsonSerializer.Deserialize<string[]>(named) ?? []
+            : (configuration["Authway:Signup:Domains"] ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return new SignupPolicy(domains, stored.GetValueOrDefault(SignupPolicy.SignupMode), stored.GetValueOrDefault(SignupPolicy.InviteScope));
+    }
+
+    /// <summary>
+    /// Keeps what an administrator said; a value that is <c>null</c> goes back to the default. What says the same as the
+    /// default is not kept either: a console saves every setting it shows, and one nobody meant to change must not stand in
+    /// the way of the installation naming its domains later.
+    /// </summary>
+    public async Task SetSignupAsync(IReadOnlyList<string>? domains, string? mode, string? scope)
+    {
+        var configured = await SignupAsync(configuredOnly: true);
+        if (domains is not null && domains.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(configured.Domains))
+        {
+            domains = null;
+        }
+
+        var standard = configured with { Domains = domains ?? configured.Domains };
+        mode = mode == standard.Mode ? null : mode;
+        scope = scope == standard.Scope ? null : scope;
+
+        foreach (var (name, value) in new[]
+        {
+            (SignupPolicy.AllowedDomains, domains is null ? null : System.Text.Json.JsonSerializer.Serialize(domains)),
+            (SignupPolicy.SignupMode, mode),
+            (SignupPolicy.InviteScope, scope),
+        })
+        {
+            if (value is not null)
+            {
+                await SetAsync(name, value);
+            }
+            else if (await db.Settings.FindAsync(name) is { } row)
+            {
+                db.Settings.Remove(row);
+                await db.SaveChangesAsync();
+            }
+        }
+    }
 
     private async Task SetAsync(string name, string value)
     {

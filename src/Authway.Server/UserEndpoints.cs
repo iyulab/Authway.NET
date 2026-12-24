@@ -88,6 +88,11 @@ internal static class UserEndpoints
             return Problems.Refuse(StatusCodes.Status403Forbidden, "automation_accounts_off", "This installation does not allow accounts a program operates.");
         }
 
+        if (!(await settings.SignupAsync()).AllowsInviting(email))
+        {
+            return Refuse("domain_not_allowed", "This installation does not allow accounts for this address.", "email");
+        }
+
         if (await users.FindByEmailAsync(email) is not null)
         {
             return Problems.Refuse(StatusCodes.Status409Conflict, "user_exists", "An account with this address already exists.");

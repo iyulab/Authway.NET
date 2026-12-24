@@ -27,7 +27,8 @@ public abstract partial class ServerTests
         Assert.False(capabilities.GetProperty("multi_tenant").GetBoolean());
         Assert.False(capabilities.GetProperty("magic_link").GetBoolean());
         Assert.Equal(0, capabilities.GetProperty("providers").GetArrayLength());
-        Assert.Equal("invite_only", capabilities.GetProperty("signup_modes").EnumerateArray().Select(m => m.GetString()).Single());
+        Assert.Equal(["closed", "domains"], capabilities.GetProperty("signup_modes").EnumerateArray().Select(m => m.GetString()!));
+        Assert.True(capabilities.GetProperty("signup_link").GetBoolean());
     }
 
     [Fact]
