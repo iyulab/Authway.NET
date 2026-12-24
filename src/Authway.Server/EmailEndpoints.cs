@@ -271,18 +271,23 @@ internal static partial class EmailEndpoints
         // Every other link asked for before this password was chosen is moot.
         await SpendResetLinksAsync(db, account!.Id, now);
 
-        // The link reached the account's address: using it proves the address as a verification mail would.
-        if (!account.EmailConfirmed)
-        {
-            account.EmailConfirmed = true;
-            await users.UpdateAsync(account);
-        }
-
         // Whoever held the account's sessions may not know the new password: they end (the security stamp changed
         // with the password), and what the account was given is revoked.
         var subject = account.Id.ToString();
         await tokens.RevokeBySubjectAsync(subject);
         await authorizations.RevokeBySubjectAsync(subject);
+
+        // The link reached the account's address: using it proves the address as a verification mail would. When
+        // nobody had proved it before, whoever used the account until now may be someone else: no passkey of
+        // theirs stays, and no sign-in ticket.
+        if (!account.EmailConfirmed)
+        {
+            await db.Passkeys.Where(p => p.UserId == account.Id).ExecuteDeleteAsync();
+            await db.SignInTickets.Where(t => t.UserId == account.Id).ExecuteDeleteAsync();
+            account.EmailConfirmed = true;
+            await users.UpdateAsync(account);
+        }
+
         await audit.RecordAsync(context, AuditActions.UserPasswordReset, "user", subject, actorId: account.Id, actorEmail: account.Email);
         return Results.Json(new { message = "Password reset successfully" });
     }
