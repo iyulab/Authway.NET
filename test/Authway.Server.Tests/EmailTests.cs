@@ -58,12 +58,13 @@ public abstract partial class ServerTests
 
     private static Uri VerifyAt(string token) => new($"/api/v1/email/verify?token={Uri.EscapeDataString(token)}", UriKind.Relative);
 
-    private async Task<string> PersonWithoutVerifiedAddressAsync()
+    private async Task<string> PersonWithoutVerifiedAddressAsync(bool withPassword = true)
     {
         using var scope = server.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var address = $"unverified-{Guid.NewGuid():N}@example.test";
-        var created = await users.CreateAsync(new ApplicationUser { UserName = address, Email = address, EmailConfirmed = false }, Password);
+        var person = new ApplicationUser { UserName = address, Email = address, EmailConfirmed = false };
+        var created = withPassword ? await users.CreateAsync(person, Password) : await users.CreateAsync(person);
         Assert.True(created.Succeeded);
         return address;
     }
@@ -186,7 +187,7 @@ public abstract partial class ServerTests
     [Fact]
     public async Task AnAddressIsVerified_ByTheLinkItWasMailed()
     {
-        var address = await PersonWithoutVerifiedAddressAsync();
+        var address = await PersonWithoutVerifiedAddressAsync(withPassword: false);
         var recorder = new MailRecorder();
         var client = RecordingClient(recorder);
 
@@ -211,6 +212,29 @@ public abstract partial class ServerTests
         await client.PostAsJsonAsync(ForgotPassword, new { email = other });
         var resetToken = TokenOf((await MailedAsync(recorder, 2)).Message);
         await AssertRefusedAsync(await client.GetAsync(VerifyAt(resetToken)), HttpStatusCode.NotFound, "invalid_token");
+    }
+
+    // Whoever set the password had not proved the address, so its owner chooses another before the proof counts.
+    [Fact]
+    public async Task AnAccountUsedBeforeItsAddressWasProved_IsHandedOverByANewPassword()
+    {
+        var address = await PersonWithoutVerifiedAddressAsync();
+        var recorder = new MailRecorder();
+        var client = RecordingClient(recorder);
+        await client.PostAsJsonAsync(SendVerification, new { email = address });
+        var link = TokenOf((await MailedAsync(recorder)).Message);
+
+        var asked = await client.GetAsync(VerifyAt(link));
+        Assert.Equal(HttpStatusCode.Conflict, asked.StatusCode);
+        var refusal = await BodyOfAsync(asked);
+        Assert.Equal("password_reset_required", refusal.GetProperty("code").GetString());
+        Assert.True(await PasswordWorksAsync(address, Password));
+
+        var token = refusal.GetProperty("reset_token").GetString()!;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(ResetPassword, new { token, new_password = NewPassword })).StatusCode);
+        Assert.False(await PasswordWorksAsync(address, Password));
+        using var scope = server.Services.CreateScope();
+        Assert.True((await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(address))!.EmailConfirmed);
     }
 
     [Fact]

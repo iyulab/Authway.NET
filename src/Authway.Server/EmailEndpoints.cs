@@ -101,8 +101,10 @@ internal static partial class EmailEndpoints
         var account = await users.FindByEmailAsync(address);
 
         // Nothing is sent to an account that is suspended (it could not use the link), to one whose address is
-        // verified already, or to one that has been sent several lately.
-        if (account is null || account.Suspended || (purpose == EmailToken.Verification && account.EmailConfirmed))
+        // verified already or is its administrator's word (a program's account), or to one that has been sent
+        // several lately.
+        if (account is null || account.Suspended
+            || (purpose == EmailToken.Verification && (account.EmailConfirmed || account.AccountKind == AccountKinds.Automation)))
         {
             return;
         }
@@ -120,16 +122,8 @@ internal static partial class EmailEndpoints
             return;
         }
 
-        var token = InvitationEndpoints.NewToken();
-        db.EmailTokens.Add(new EmailToken
-        {
-            Id = Guid.NewGuid(),
-            UserId = account.Id,
-            Purpose = purpose,
-            TokenHash = InvitationEndpoints.Hash(token),
-            CreatedAt = now,
-            ExpiresAt = now + (purpose == EmailToken.Verification ? VerificationLifetime : ResetLifetime),
-        });
+        var (link, token) = NewLink(account.Id, purpose, now);
+        db.EmailTokens.Add(link);
         await db.SaveChangesAsync(cancellation);
 
         var (name, path) = purpose == EmailToken.Verification ? ("verification", "verify-email") : ("reset", "reset-password");
@@ -137,6 +131,27 @@ internal static partial class EmailEndpoints
             account.Email!,
             Messages.Render(name, locale, new Dictionary<string, object?> { ["link"] = $"{baseUrl}/{path}?token={Uri.EscapeDataString(token)}" }),
             cancellation);
+    }
+
+    private static (EmailToken Link, string Token) NewLink(Guid account, string purpose, DateTimeOffset now)
+    {
+        var token = InvitationEndpoints.NewToken();
+        return (new EmailToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = account,
+            Purpose = purpose,
+            TokenHash = InvitationEndpoints.Hash(token),
+            CreatedAt = now,
+            ExpiresAt = now + (purpose == EmailToken.Verification ? VerificationLifetime : ResetLifetime),
+        }, token);
+    }
+
+    /// <summary>The ways in, other than the password, left by whoever used an account before anyone proved its address.</summary>
+    private static async Task RemoveEarlierWaysInAsync(AuthwayDbContext db, Guid account)
+    {
+        await db.Passkeys.Where(p => p.UserId == account).ExecuteDeleteAsync();
+        await db.SignInTickets.Where(t => t.UserId == account).ExecuteDeleteAsync();
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "No link is mailed: Authway:Ui:BaseUrl is not set, and a link must not go to the address a request names")]
@@ -148,7 +163,14 @@ internal static partial class EmailEndpoints
             .Where(t => t.UserId == userId && t.Purpose == EmailToken.PasswordReset && t.UsedAt == null)
             .ExecuteUpdateAsync(set => set.SetProperty(t => t.UsedAt, now));
 
-    private static async Task<IResult> VerifyAsync(HttpContext context, AuthwayDbContext db, UserManager<ApplicationUser> users, TimeProvider time, AuditTrail audit)
+    private static async Task<IResult> VerifyAsync(
+        HttpContext context,
+        AuthwayDbContext db,
+        UserManager<ApplicationUser> users,
+        IOpenIddictTokenManager tokens,
+        IOpenIddictAuthorizationManager authorizations,
+        TimeProvider time,
+        AuditTrail audit)
     {
         if (context.Request.Query["token"].ToString() is not { Length: > 0 } token)
         {
@@ -167,8 +189,9 @@ internal static partial class EmailEndpoints
             return Refuse("token_expired", "Verification token has expired");
         }
 
+        // Sent before the account was suspended, or before it was a program's, the link changes nothing.
         var account = await users.FindByIdAsync(link.UserId.ToString());
-        if (account is null)
+        if (account is null || account.Suspended || account.AccountKind == AccountKinds.Automation)
         {
             return Problems.Refuse(StatusCodes.Status404NotFound, "invalid_token", "Invalid or expired verification token");
         }
@@ -177,12 +200,36 @@ internal static partial class EmailEndpoints
         // to refuse the person); it only ever does the one thing.
         if (!account.EmailConfirmed)
         {
+            // The first proof of an address someone already signs in to the account with: they may not be the
+            // owner of the mailbox, so the owner chooses a password, and the reset that sets it proves the
+            // address and removes the rest. Nothing changes until then, and the link stays usable.
+            if (account.PasswordHash is not null || await db.Passkeys.AnyAsync(p => p.UserId == account.Id))
+            {
+                var choose = NewLink(account.Id, EmailToken.PasswordReset, now);
+                db.EmailTokens.Add(choose.Link);
+                await db.SaveChangesAsync();
+                return Problems.Refuse(
+                    StatusCodes.Status409Conflict,
+                    "password_reset_required",
+                    "This account was used before its address was confirmed. Choose a new password to confirm the address.",
+                    extra: new Dictionary<string, object> { ["reset_token"] = choose.Token });
+            }
+
+            // Sessions end before, as one still open could add a way in, and with the change, as one opened
+            // meanwhile by a way in that is now gone would outlive it.
+            var subject = account.Id.ToString();
+            await users.UpdateSecurityStampAsync(account);
+            await RemoveEarlierWaysInAsync(db, account.Id);
+            account.PasswordHash = null;
             account.EmailConfirmed = true;
-            var saved = await users.UpdateAsync(account);
+            var saved = await users.UpdateSecurityStampAsync(account);
             if (!saved.Succeeded)
             {
                 return Problems.Refuse(StatusCodes.Status500InternalServerError, "internal_error", "Failed to update user status");
             }
+
+            await tokens.RevokeBySubjectAsync(subject);
+            await authorizations.RevokeBySubjectAsync(subject);
 
             await audit.RecordAsync(context, AuditActions.UserEmailVerified, "user", account.Id.ToString(), actorId: account.Id, actorEmail: account.Email);
         }
@@ -271,22 +318,22 @@ internal static partial class EmailEndpoints
         // Every other link asked for before this password was chosen is moot.
         await SpendResetLinksAsync(db, account!.Id, now);
 
+        // The link reached the account's address: using it proves the address as a verification mail would. When
+        // nobody had proved it before, whoever used the account until now may be someone else: no passkey of
+        // theirs stays, and no sign-in ticket. A program's account is not the mailbox's to take: the password
+        // signs no one in to it, and its tickets stay.
+        if (!account.EmailConfirmed && account.AccountKind != AccountKinds.Automation)
+        {
+            await RemoveEarlierWaysInAsync(db, account.Id);
+            account.EmailConfirmed = true;
+            await users.UpdateSecurityStampAsync(account);
+        }
+
         // Whoever held the account's sessions may not know the new password: they end (the security stamp changed
         // with the password), and what the account was given is revoked.
         var subject = account.Id.ToString();
         await tokens.RevokeBySubjectAsync(subject);
         await authorizations.RevokeBySubjectAsync(subject);
-
-        // The link reached the account's address: using it proves the address as a verification mail would. When
-        // nobody had proved it before, whoever used the account until now may be someone else: no passkey of
-        // theirs stays, and no sign-in ticket.
-        if (!account.EmailConfirmed)
-        {
-            await db.Passkeys.Where(p => p.UserId == account.Id).ExecuteDeleteAsync();
-            await db.SignInTickets.Where(t => t.UserId == account.Id).ExecuteDeleteAsync();
-            account.EmailConfirmed = true;
-            await users.UpdateAsync(account);
-        }
 
         await audit.RecordAsync(context, AuditActions.UserPasswordReset, "user", subject, actorId: account.Id, actorEmail: account.Email);
         return Results.Json(new { message = "Password reset successfully" });
