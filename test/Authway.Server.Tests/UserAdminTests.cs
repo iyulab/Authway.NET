@@ -38,6 +38,17 @@ public abstract partial class ServerTests
         Assert.Empty(none.EnumerateArray());
         await AssertRefusedAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { email = "no" }), HttpStatusCode.BadRequest, "invalid_request", "email");
 
+        // Some of the address, whatever its case; a pattern character finds only itself.
+        var some = await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { text = $" {email[1..].ToUpperInvariant()} " }));
+        Assert.Equal(1, some.GetProperty("total").GetInt32());
+        Assert.Equal(id, Assert.Single(some.GetProperty("users").EnumerateArray()).GetProperty("id").GetString());
+        var beyond = await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { text = email, offset = 1 }));
+        Assert.Equal(1, beyond.GetProperty("total").GetInt32());
+        Assert.Empty(beyond.GetProperty("users").EnumerateArray());
+        var pattern = await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { text = "%" + email }));
+        Assert.Equal(0, pattern.GetProperty("total").GetInt32());
+        await AssertRefusedAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { email, text = "a" }), HttpStatusCode.BadRequest, "invalid_request", "email");
+
         var user = (await BodyOfAsync(await admin.GetAsync(UserAt(id)))).GetProperty("user");
         Assert.Equal(email, user.GetProperty("email").GetString());
         Assert.Equal("00000000-0000-0000-0000-000000000001", user.GetProperty("tenant_id").GetString());

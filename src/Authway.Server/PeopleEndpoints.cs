@@ -151,7 +151,7 @@ internal static class PeopleEndpoints
 #pragma warning restore CA1304, CA1311
 
     /// <summary>The text with what LIKE gives a meaning to escaped (<c>[</c> has one on SQL Server).</summary>
-    private static string Escaped(string text) =>
+    internal static string Escaped(string text) =>
         text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal)
             .Replace("_", "\\_", StringComparison.Ordinal).Replace("[", "\\[", StringComparison.Ordinal);
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Authway.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +18,7 @@ internal static class UserEndpoints
     private const int MostPerPage = 100;
     private const int MostAvatarAddress = 2048;
     private const int DefaultPerPage = 20;
+    private const int MostSearchText = 200;
 
     public static void Map(RouteGroupBuilder admin)
     {
@@ -193,15 +195,49 @@ internal static class UserEndpoints
             return wrongTenant;
         }
 
-        if (String(body.Value, "email")?.Trim() is not { Length: > 0 } email || !email.Contains('@', StringComparison.Ordinal))
+        var email = String(body.Value, "email")?.Trim() ?? string.Empty;
+        var text = String(body.Value, "text")?.Trim() ?? string.Empty;
+        if ((email.Length > 0) == (text.Length > 0))
+        {
+            return Refuse("invalid_request", "Give the email address, or some text of the name or the address.", "email");
+        }
+
+        if (text.Length > 0)
+        {
+            return await SearchTextAsync(body.Value, text, users);
+        }
+
+        if (!email.Contains('@', StringComparison.Ordinal))
         {
             return Refuse("invalid_request", "A valid email address is required.", "email");
         }
 
         // Addresses are compared without regard to case; Identity keeps them normalized for exactly that.
         var found = await users.FindByEmailAsync(email);
-        return Results.Json(new { users = found is null ? [] : new[] { ToJson(found) } });
+        return Results.Json(new { users = found is null ? [] : new[] { ToJson(found) }, total = found is null ? 0 : 1 });
     }
+
+#pragma warning disable CA1304, CA1311 // ToLower here is the database's lower(), not this process's.
+    private static async Task<IResult> SearchTextAsync(JsonElement body, string text, UserManager<ApplicationUser> users)
+    {
+        if (text.Length > MostSearchText)
+        {
+            return Refuse("invalid_request", $"text is at most {MostSearchText} characters.", "text");
+        }
+
+        var limit = Math.Clamp(Number(body, "limit") is { } l and > 0 ? l : DefaultPerPage, 1, MostPerPage);
+        var offset = Math.Max(Number(body, "offset") ?? 0, 0);
+        var pattern = $"%{PeopleEndpoints.Escaped(text.ToLowerInvariant())}%";
+        var matching = users.Users.AsNoTracking()
+            .Where(u => EF.Functions.Like(u.Email!.ToLower(), pattern, "\\") || EF.Functions.Like((u.DisplayName ?? string.Empty).ToLower(), pattern, "\\"));
+        var total = await matching.CountAsync();
+        var page = await matching.OrderBy(u => (u.DisplayName ?? u.Email)!.ToLower()).ThenBy(u => u.Id).Skip(offset).Take(limit).ToListAsync();
+        return Results.Json(new { users = page.Select(ToJson).ToList(), total });
+    }
+#pragma warning restore CA1304, CA1311
+
+    private static int? Number(JsonElement body, string name) =>
+        body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
 
     private static async Task<IResult> GetAsync(string id, UserManager<ApplicationUser> users)
     {
