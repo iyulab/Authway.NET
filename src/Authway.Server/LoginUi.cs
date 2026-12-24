@@ -45,7 +45,7 @@ internal static class LoginUi
             await next();
         });
 
-        app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
+        app.UseStaticFiles(new StaticFileOptions { FileProvider = files, OnPrepareResponse = served => Protect(served.Context.Response) });
 
         app.MapFallback(async context =>
         {
@@ -58,7 +58,16 @@ internal static class LoginUi
 
             context.Response.ContentType = "text/html; charset=utf-8";
             context.Response.Headers.CacheControl = "no-cache";
+            Protect(context.Response);
             await context.Response.SendFileAsync(file);
         });
+    }
+
+    // A site that shows the consent screen in a frame of its own can have a person approve what they do not see, and the
+    // address of a screen a mailed link opens has the link's token in it, which another site must not be told.
+    private static void Protect(HttpResponse response)
+    {
+        response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+        response.Headers["Referrer-Policy"] = "same-origin";
     }
 }

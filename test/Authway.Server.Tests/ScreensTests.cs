@@ -37,6 +37,9 @@ public abstract partial class ServerTests
         Assert.Equal(HttpStatusCode.OK, screen.StatusCode);
         Assert.Equal("text/html", screen.Content.Headers.ContentType?.MediaType);
         Assert.Contains("sign-in screens", await screen.Content.ReadAsStringAsync());
+        // Nobody lays a page of their own over it, and the token in a mailed link's address is told to no other site.
+        Assert.Equal("frame-ancestors 'none'", screen.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal("same-origin", screen.Headers.GetValues("Referrer-Policy").Single());
 
         var asset = await server.Client.GetAsync(new Uri("/assets/app.js", UriKind.Relative));
         Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
