@@ -112,6 +112,7 @@ internal static partial class LoginFlowEndpoints
         IPasswordHasher<ApplicationUser> hasher,
         TimeProvider time,
         IOpenIddictApplicationManager applications,
+        People people,
         AuditTrail audit)
     {
         // Submits of one flow that overlap are taken one after the other: the second finds what the first did.
@@ -197,6 +198,7 @@ internal static partial class LoginFlowEndpoints
         }
 
         await signIn.SignInAsync(user, AuthTime.Of(body.Remember, time.GetUtcNow()));
+        await people.SignedInAsync(user.Id, time.GetUtcNow());
         store.SignedIn(flow, user.Id.ToString());
         await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email);
         return Results.Json(new Redirect("redirect", open!.ContinueTo), LoginFlowJson.Options);
@@ -217,6 +219,8 @@ internal static partial class LoginFlowEndpoints
         TicketSignIns handOver,
         InstallationSettings settings,
         IOpenIddictApplicationManager applications,
+        People people,
+        TimeProvider time,
         AuditTrail audit)
     {
         using var hold = await store.HoldAsync(flow);
@@ -261,6 +265,7 @@ internal static partial class LoginFlowEndpoints
 
         store.Complete(flow);
         var key = handOver.Keep(user!.Id.ToString(), open.ClientId, open.Browser);
+        await people.SignedInAsync(user.Id, time.GetUtcNow());
         await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email);
         return Results.Json(new Redirect("redirect", QueryHelpers.AddQueryString(open.ContinueTo, TicketSignIns.Parameter, key)), LoginFlowJson.Options);
     }

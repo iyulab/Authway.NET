@@ -70,6 +70,7 @@ internal static partial class LoginFlowEndpoints
         UserManager<ApplicationUser> users,
         SignInManager<ApplicationUser> signIn,
         AuthwayDbContext db,
+        People people,
         TimeProvider time,
         AuditTrail audit,
         ILoggerFactory loggers)
@@ -140,6 +141,7 @@ internal static partial class LoginFlowEndpoints
 
         var remember = body.Value.TryGetProperty("remember", out var r) && r.ValueKind == JsonValueKind.True;
         await signIn.SignInAsync(user, AuthTime.Of(remember, now, Identities.ByPasskey));
+        await people.SignedInAsync(user.Id, now);
         store.SignedIn(flow, user.Id.ToString());
         await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email,
             details: new Dictionary<string, object?> { ["method"] = PasskeyMethod });

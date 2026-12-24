@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261215030136_AddServerKeys";
+    public override string LastMigrationId => "20261224050707_AddPeopleManagers";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -65,6 +65,9 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("EmailConfirmed")
                     .HasColumnType("boolean");
 
+                b.Property<DateTimeOffset?>("LastSignInAt")
+                    .HasColumnType("timestamp with time zone");
+
                 b.Property<bool>("LockoutEnabled")
                     .HasColumnType("boolean");
 
@@ -81,6 +84,9 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("PasswordHash")
                     .HasColumnType("text");
+
+                b.Property<bool>("PeopleManager")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("PhoneNumber")
                     .HasColumnType("text");
@@ -250,6 +256,9 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("ExpiresAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<bool>("HandedOver")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("InviterName")
                     .IsRequired()

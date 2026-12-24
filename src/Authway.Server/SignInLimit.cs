@@ -16,6 +16,11 @@ internal static class SignInLimit
     /// <summary>The policy of the calls that ask for a message to be sent to an address the caller names.</summary>
     public const string MailPolicy = "mail-request";
 
+    /// <summary>The policy of a people manager's invitations, which send mail to addresses the manager names.</summary>
+    public const string InvitationPolicy = "invitation";
+
+    private const int DefaultInvitationsPerHour = 100;
+
     private const int DefaultPerMinute = 60;
 
     private const int DefaultMailPer15Minutes = 20;
@@ -48,6 +53,14 @@ internal static class SignInLimit
             return RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 });
+        });
+
+        options.AddPolicy(InvitationPolicy, context =>
+        {
+            var limit = context.RequestServices.GetRequiredService<IConfiguration>().GetValue("Authway:Limits:InvitationsPerHour", DefaultInvitationsPerHour);
+            return RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromHours(1), QueueLimit = 0 });
         });
     });
 }

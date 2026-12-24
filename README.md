@@ -31,6 +31,7 @@ The server reads its settings from configuration (environment variables use `__`
 | `Authway:Mail:From` | The sender's address. |
 | `Authway:Limits:SignInPerMinute` | How often one address may answer a sign-in (default 60). |
 | `Authway:Limits:MailRequestsPer15Minutes` | How often one address may ask for a verification or password-reset message (default 20). An account is also sent at most three of a kind in 15 minutes, whoever asks. |
+| `Authway:Limits:InvitationsPerHour` | How many invitations one address may send or resend in an hour from the people page (default 100). |
 | `Authway:Proxy:ForwardedHeaders` | `true` when a reverse proxy that ends TLS (IIS, a load balancer, an ingress) sits in front: the server then takes the address the person used from `X-Forwarded-Proto`, `-Host` and `-For`, so the issuer and the redirects name that address and the server answers over the https the person used. Default `false`. |
 | `Authway:Proxy:KnownProxies`, `Authway:Proxy:KnownNetworks` | The proxies to believe, as addresses and as networks (`10.0.0.0/8`). Anyone can send those headers, so they are read only from these; with neither list, only a proxy on the same machine is believed. |
 | `Authway:Proxy:HttpsPort` | The port people reach the server at over https, where a browser that came over plain http is sent. Default `443`. Outside development a page asked for over plain http is sent to https, and https answers carry HSTS; the API, the protocol endpoints and `/health` are not redirected (a backend or a probe may call them at an internal http address). |

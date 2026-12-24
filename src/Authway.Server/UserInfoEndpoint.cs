@@ -45,6 +45,11 @@ internal static class UserInfoEndpoint
             claims[Claims.Name] = user.DisplayName ?? user.Email!;
         }
 
+        if (user.PeopleManager)
+        {
+            claims[Identities.PeopleManager] = true;
+        }
+
         return Results.Ok(claims);
     }
 }

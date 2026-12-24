@@ -84,12 +84,12 @@ internal static partial class PasskeyEndpoints
     public static IResult Unavailable() =>
         Problems.Refuse(StatusCodes.Status404NotFound, "passkeys_unavailable", "Passkeys are not set up on this server.");
 
-    private static bool SignedInRecently(ClaimsPrincipal principal) =>
+    internal static bool SignedInRecently(ClaimsPrincipal principal) =>
         long.TryParse(principal.GetClaim(Claims.AuthenticationTime), CultureInfo.InvariantCulture, out var seconds)
         && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(seconds) <= RecentSignIn;
 
     /// <summary>The step-up challenge of RFC 9470: sign in again, no longer ago than <c>max_age</c>, and retry with the new token.</summary>
-    private static IResult StaleSignIn(HttpContext context, string detail)
+    internal static IResult StaleSignIn(HttpContext context, string detail)
     {
         var maxAge = (int)RecentSignIn.TotalSeconds;
         context.Response.Headers.WWWAuthenticate =

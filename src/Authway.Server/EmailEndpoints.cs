@@ -96,7 +96,6 @@ internal static partial class EmailEndpoints
 
     private static async Task MailLinkAsync(IServiceProvider services, string address, string purpose, string? baseUrl, string locale, CancellationToken cancellation)
     {
-        var db = services.GetRequiredService<AuthwayDbContext>();
         var users = services.GetRequiredService<UserManager<ApplicationUser>>();
         var account = await users.FindByEmailAsync(address);
 
@@ -115,11 +114,18 @@ internal static partial class EmailEndpoints
             return;
         }
 
+        await MailLinkToAsync(services, account, purpose, baseUrl, locale, cancellation);
+    }
+
+    /// <summary>Mails the account a link; <c>false</c>, and nothing sent, when it has been sent several lately.</summary>
+    internal static async Task<bool> MailLinkToAsync(IServiceProvider services, ApplicationUser account, string purpose, string baseUrl, string locale, CancellationToken cancellation)
+    {
+        var db = services.GetRequiredService<AuthwayDbContext>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var since = now - MailWindow;
         if (await db.EmailTokens.CountAsync(t => t.UserId == account.Id && t.Purpose == purpose && t.CreatedAt > since, cancellation) >= MailsPerAccount)
         {
-            return;
+            return false;
         }
 
         var (link, token) = NewLink(account.Id, purpose, now);
@@ -131,6 +137,7 @@ internal static partial class EmailEndpoints
             account.Email!,
             Messages.Render(name, locale, new Dictionary<string, object?> { ["link"] = $"{baseUrl}/{path}?token={Uri.EscapeDataString(token)}" }),
             cancellation);
+        return true;
     }
 
     private static (EmailToken Link, string Token) NewLink(Guid account, string purpose, DateTimeOffset now)

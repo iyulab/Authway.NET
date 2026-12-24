@@ -26,6 +26,12 @@ public class ApplicationUser : IdentityUser<Guid>
     /// </summary>
     public string AccountKind { get; set; } = AccountKinds.Person;
 
+    /// <summary>The person invites, suspends and removes the installation's other people, on the people page.</summary>
+    public bool PeopleManager { get; set; }
+
+    /// <summary>When the account last signed in; none for one that has not since this was first kept.</summary>
+    public DateTimeOffset? LastSignInAt { get; set; }
+
     /// <summary>When the account was made.</summary>
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

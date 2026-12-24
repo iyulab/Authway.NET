@@ -30,6 +30,12 @@ public class Invitation
     /// <summary>The SHA-256 of the link's token, in hexadecimal; the previous link's when the invitation was resent.</summary>
     public required string TokenHash { get; set; }
 
+    /// <summary>
+    /// The link was given to whoever invited, because the installation sends no mail: accepting it does not show
+    /// that the address is the person's, as following a mailed link does.
+    /// </summary>
+    public bool HandedOver { get; set; }
+
     /// <summary><see cref="Pending"/>, <see cref="Accepted"/> or <see cref="Revoked"/>; one that is pending past <see cref="ExpiresAt"/> is expired.</summary>
     public required string Status { get; set; }
 

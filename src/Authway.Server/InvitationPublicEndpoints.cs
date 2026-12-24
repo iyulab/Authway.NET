@@ -102,7 +102,8 @@ internal static class InvitationPublicEndpoints
         }
 
         var name = String(body.Value, "name")?.Trim();
-        var account = new ApplicationUser { UserName = invitation.Email, Email = invitation.Email, EmailConfirmed = true, DisplayName = string.IsNullOrEmpty(name) ? null : name };
+        // A mailed link shows the address is theirs; one handed over shows only that whoever invited gave it to them.
+        var account = new ApplicationUser { UserName = invitation.Email, Email = invitation.Email, EmailConfirmed = !invitation.HandedOver, DisplayName = string.IsNullOrEmpty(name) ? null : name };
         var created = await users.CreateAsync(account, password);
         if (!created.Succeeded)
         {

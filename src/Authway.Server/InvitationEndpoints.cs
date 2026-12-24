@@ -81,7 +81,7 @@ internal static partial class InvitationEndpoints
         return refusal ?? Results.Json(new { invitation = await ToJsonAsync(applications, invitation!, await settings.NameAsync(), time.GetUtcNow()) });
     }
 
-    private static async Task<IResult> CreateAsync(
+    internal static async Task<IResult> CreateAsync(
         HttpContext context,
         AuthwayDbContext db,
         UserManager<ApplicationUser> users,
@@ -89,7 +89,8 @@ internal static partial class InvitationEndpoints
         IMailSender mail,
         IConfiguration configuration,
         ILoggerFactory logs,
-        TimeProvider time)
+        TimeProvider time,
+        AuditTrail audit)
     {
         var (body, bad) = await ReadBodyAsync(context.Request);
         if (bad is not null)
@@ -146,9 +147,11 @@ internal static partial class InvitationEndpoints
             Email = email!,
             NormalizedEmail = normalized,
             Message = NullIfEmpty(String(body.Value, "message")),
-            InviterName = SystemInviter,
+            // A person is named by their name or address; the administration key is no one.
+            InviterName = PeopleEndpoints.ManagerOf(context) is { } manager ? manager.DisplayName ?? manager.Email! : SystemInviter,
             ClientId = NullIfEmpty(clientId),
             TokenHash = Hash(token),
+            HandedOver = !mail.Sends,
             Status = Invitation.Pending,
             ExpiresAt = now + Lifetime,
             CreatedAt = now,
@@ -156,6 +159,7 @@ internal static partial class InvitationEndpoints
         };
         db.Invitations.Add(invitation);
         await db.SaveChangesAsync();
+        await RecordAsync(audit, context, AuditActions.InvitationCreated, invitation);
 
         var created = new Dictionary<string, object>
         {
@@ -180,7 +184,7 @@ internal static partial class InvitationEndpoints
         return Results.Json(created, statusCode: StatusCodes.Status201Created);
     }
 
-    private static async Task<IResult> RevokeAsync(string id, AuthwayDbContext db, TimeProvider time)
+    internal static async Task<IResult> RevokeAsync(string id, HttpContext context, AuthwayDbContext db, TimeProvider time, AuditTrail audit)
     {
         var (invitation, refusal) = await FindAsync(db, id, track: true);
         if (refusal is not null)
@@ -197,10 +201,11 @@ internal static partial class InvitationEndpoints
         invitation!.Status = Invitation.Revoked;
         invitation.UpdatedAt = now;
         await db.SaveChangesAsync();
+        await RecordAsync(audit, context, AuditActions.InvitationRevoked, invitation);
         return Results.Json(new { message = "Invitation revoked." });
     }
 
-    private static async Task<IResult> ResendAsync(string id, HttpContext context, AuthwayDbContext db, IMailSender mail, IConfiguration configuration, ILoggerFactory logs, TimeProvider time)
+    internal static async Task<IResult> ResendAsync(string id, HttpContext context, AuthwayDbContext db, IMailSender mail, IConfiguration configuration, ILoggerFactory logs, TimeProvider time, AuditTrail audit)
     {
         var (invitation, refusal) = await FindAsync(db, id, track: true);
         if (refusal is not null)
@@ -231,7 +236,9 @@ internal static partial class InvitationEndpoints
         invitation!.TokenHash = Hash(token);
         invitation.ExpiresAt = now + Lifetime;
         invitation.UpdatedAt = now;
+        invitation.HandedOver = !mail.Sends;
         await db.SaveChangesAsync();
+        await RecordAsync(audit, context, AuditActions.InvitationResent, invitation);
 
         if (!mail.Sends)
         {
@@ -242,6 +249,13 @@ internal static partial class InvitationEndpoints
 
         var mailed = await TryMailAsync(mail, invitation, token, locale, context, configuration, logs);
         return Results.Json(new { message = mailed ? "Invitation emailed again." : "A new link was made, but the email could not be sent." });
+    }
+
+    private static Task RecordAsync(AuditTrail audit, HttpContext context, string action, Invitation invitation)
+    {
+        var manager = PeopleEndpoints.ManagerOf(context);
+        return audit.RecordAsync(context, action, "invitation", invitation.Id.ToString(), actorId: manager?.Id, actorEmail: manager?.Email,
+            details: new Dictionary<string, object?> { ["email"] = invitation.Email });
     }
 
     // ---- what an invitation is ------------------------------------------------------------

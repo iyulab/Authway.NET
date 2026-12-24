@@ -208,8 +208,7 @@ internal static class UserEndpoints
         string id,
         HttpContext context,
         UserManager<ApplicationUser> users,
-        IOpenIddictTokenManager tokens,
-        IOpenIddictAuthorizationManager authorizations,
+        People people,
         AuditTrail audit)
     {
         var (user, notFound) = await FindAsync(users, id);
@@ -257,6 +256,21 @@ internal static class UserEndpoints
             user.Suspended = active.ValueKind == System.Text.Json.JsonValueKind.False;
         }
 
+        var wasManager = user.PeopleManager;
+        if (body.Value.TryGetProperty("people_manager", out var manager))
+        {
+            if (manager.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
+            {
+                return Refuse("invalid_request", "people_manager is true or false.", "people_manager");
+            }
+
+            user.PeopleManager = manager.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (user.PeopleManager && user.AccountKind == AccountKinds.Automation)
+            {
+                return Problems.Refuse(StatusCodes.Status409Conflict, "cannot_manage_people", "An account a program operates cannot manage people.", field: "people_manager");
+            }
+        }
+
         var updated = await users.UpdateAsync(user);
         if (!updated.Succeeded)
         {
@@ -266,14 +280,17 @@ internal static class UserEndpoints
         if (user.Suspended && !wasSuspended)
         {
             // The sessions the person had are over, and what they were given stops working with them.
-            await users.UpdateSecurityStampAsync(user);
-            await tokens.RevokeBySubjectAsync(id);
-            await authorizations.RevokeBySubjectAsync(id);
+            await people.EndSessionsAsync(user);
             await audit.RecordAsync(context, AuditActions.UserSuspended, "user", id, severity: AuditTrail.Warning);
         }
         else if (!user.Suspended && wasSuspended)
         {
             await audit.RecordAsync(context, AuditActions.UserReactivated, "user", id);
+        }
+
+        if (user.PeopleManager != wasManager)
+        {
+            await audit.RecordAsync(context, user.PeopleManager ? AuditActions.UserPeopleManagerNamed : AuditActions.UserPeopleManagerRemoved, "user", id);
         }
 
         await audit.RecordAsync(context, AuditActions.UserUpdated, "user", id);
@@ -284,9 +301,7 @@ internal static class UserEndpoints
         string id,
         HttpContext context,
         UserManager<ApplicationUser> users,
-        IOpenIddictTokenManager tokens,
-        IOpenIddictAuthorizationManager authorizations,
-        SignInTickets tickets,
+        People people,
         AuditTrail audit)
     {
         var (user, notFound) = await FindAsync(users, id);
@@ -295,13 +310,7 @@ internal static class UserEndpoints
             return notFound;
         }
 
-        await tickets.ForgetAsync(user!.Id);
-
-        // What the person was given stops working with the account.
-        var subject = user!.Id.ToString();
-        await tokens.RevokeBySubjectAsync(subject);
-        await authorizations.RevokeBySubjectAsync(subject);
-        var deleted = await users.DeleteAsync(user);
+        var deleted = await people.RemoveAsync(user!);
         if (!deleted.Succeeded)
         {
             return Problems.Refuse(StatusCodes.Status500InternalServerError, "internal_server_error", "The user could not be deleted.");
@@ -333,11 +342,12 @@ internal static class UserEndpoints
             ["email"] = user.Email,
             ["email_verified"] = user.EmailConfirmed,
             ["account_kind"] = user.AccountKind,
+            ["people_manager"] = user.PeopleManager,
             ["active"] = !user.Suspended && !(user.LockoutEnd is { } lockedUntil && lockedUntil > DateTimeOffset.UtcNow),
             ["avatar_url"] = user.AvatarUrl ?? string.Empty,
             ["connections"] = Array.Empty<string>(),
             ["totp_enabled"] = false,
-            ["last_login_at"] = null,
+            ["last_login_at"] = user.LastSignInAt?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
             ["created_at"] = user.CreatedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
         };
         if (user.DisplayName is not null)

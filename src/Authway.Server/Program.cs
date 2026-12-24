@@ -103,6 +103,7 @@ SignInLimit.Add(builder.Services);
 builder.Services.AddSingleton<IFlowStore, MemoryFlowStore>();
 builder.Services.AddScoped<Consents>();
 builder.Services.AddScoped<SignInTickets>();
+builder.Services.AddScoped<People>();
 builder.Services.AddScoped<InstallationSettings>();
 builder.Services.AddSingleton<TicketSignIns>();
 
@@ -259,6 +260,7 @@ AdminEndpoints.Map(app);
 InvitationPublicEndpoints.Map(app);
 EmailEndpoints.Map(app);
 AccountEndpoints.Map(app);
+PeopleEndpoints.Map(app);
 Authway.Server.Passkeys.PasskeyEndpoints.Map(app);
 SignOutEverywhere.Map(app);
 

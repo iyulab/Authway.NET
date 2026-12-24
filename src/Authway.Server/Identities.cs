@@ -17,6 +17,9 @@ internal static class Identities
     /// <summary>The claim that says an account is one a program operates; absent for a person's.</summary>
     public const string AccountKind = "account_kind";
 
+    /// <summary>The claim that says a person manages the installation's people, for an application to show the people page's link; absent for anyone else.</summary>
+    public const string PeopleManager = "people_manager";
+
     /// <summary>How a person signs in with a password, as <c>amr</c> names it.</summary>
     public const string ByPassword = "pwd";
 
@@ -51,6 +54,11 @@ internal static class Identities
             identity.SetClaim(AccountKind, AccountKinds.Automation);
         }
 
+        if (user.PeopleManager)
+        {
+            identity.SetClaim(PeopleManager, true);
+        }
+
         identity.AddClaim(new Claim(Claims.AuthenticationTime, authenticatedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
         identity.SetScopes(scopes);
 
@@ -81,6 +89,9 @@ internal static class Identities
             case AccountKind:
             case Claims.AuthenticationMethodReference:
                 yield return Destinations.AccessToken;
+                yield return Destinations.IdentityToken;
+                break;
+            case PeopleManager:
                 yield return Destinations.IdentityToken;
                 break;
             case Claims.Email:

@@ -21,6 +21,11 @@ internal static class AuditActions
     public const string UserPasskeyAdded = "user.passkey_added";
     public const string UserPasskeyRemoved = "user.passkey_removed";
     public const string UserPasskeyRevoked = "user.passkey_revoked";
+    public const string UserPeopleManagerNamed = "user.people_manager_named";
+    public const string UserPeopleManagerRemoved = "user.people_manager_removed";
+    public const string InvitationCreated = "invitation.created";
+    public const string InvitationResent = "invitation.resent";
+    public const string InvitationRevoked = "invitation.revoked";
     public const string TenantUpdated = "tenant.updated";
     public const string UserReactivated = "user.reactivated";
     public const string ClientCreated = "client.created";
@@ -43,6 +48,11 @@ internal static class AuditActions
         (UserPasskeyRevoked, "Passkey removed by an administrator"),
         (UserSuspended, "User account suspended by an administrator"),
         (UserReactivated, "User account suspension lifted by an administrator"),
+        (UserPeopleManagerNamed, "User named a people manager"),
+        (UserPeopleManagerRemoved, "User no longer a people manager"),
+        (InvitationCreated, "Invitation sent"),
+        (InvitationResent, "Invitation sent again"),
+        (InvitationRevoked, "Invitation revoked"),
         (ClientCreated, "OAuth client created"),
         (ClientUpdated, "OAuth client updated"),
         (ClientDeleted, "OAuth client deleted"),
