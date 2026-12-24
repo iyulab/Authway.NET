@@ -88,6 +88,7 @@ internal static class PeopleEndpoints
             me = ManagerOf(context)!.Id.ToString(),
             applications = offered.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(a => new { client_id = a.ClientId, name = a.Name }),
             sends_mail = mail.Sends,
+            edits_groups = false, // this edition has no groups (capabilities.groups)
         });
     }
 
