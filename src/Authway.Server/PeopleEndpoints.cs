@@ -37,6 +37,10 @@ internal static class PeopleEndpoints
         people.MapPost("/invitations", InvitationEndpoints.CreateAsync).RequireRateLimiting(SignInLimit.InvitationPolicy);
         people.MapPost("/invitations/{id}/resend", InvitationEndpoints.ResendAsync).RequireRateLimiting(SignInLimit.InvitationPolicy);
         people.MapDelete("/invitations/{id}", InvitationEndpoints.RevokeAsync);
+        var groups = people.MapGroup(string.Empty).AddEndpointFilter(LetGroupsBeEditedAsync);
+        groups.MapGet("/groups", GroupEndpoints.ListAsync);
+        groups.MapPut("/{id}/groups/{group}", (string id, string group, HttpContext context, People all, Groups inAll, AuditTrail audit) => SetGroupAsync(id, group, true, context, all, inAll, audit));
+        groups.MapDelete("/{id}/groups/{group}", (string id, string group, HttpContext context, People all, Groups inAll, AuditTrail audit) => SetGroupAsync(id, group, false, context, all, inAll, audit));
         people.MapPut("/{id}", UpdateAsync);
         people.MapDelete("/{id}", DeleteAsync);
         people.MapPost("/{id}/password-reset", SendPasswordResetAsync);
@@ -63,8 +67,28 @@ internal static class PeopleEndpoints
         }
 
         context.Items[ManagerItem] = user;
-        context.Items[RecentItem] = PasskeyEndpoints.SignedInRecently(principal!);
+        context.Items[RecentItem] = PasskeyEndpoints.SignedInRecently(context, principal!);
         return await next(invocation);
+    }
+
+    /// <summary>Lets a call through where the installation lets its people managers change who is in its groups.</summary>
+    private static async ValueTask<object?> LetGroupsBeEditedAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next) =>
+        await invocation.HttpContext.RequestServices.GetRequiredService<InstallationSettings>().PeopleManagersEditGroupsAsync()
+            ? await next(invocation)
+            : Problems.Refuse(StatusCodes.Status403Forbidden, "groups_not_editable", "An administrator of the organization keeps its groups.");
+
+    private static async Task<IResult> SetGroupAsync(string id, string group, bool member, HttpContext context, People people, Groups groups, AuditTrail audit)
+    {
+        // An application may give a group's members a great deal, as naming a manager does; taking someone out is as
+        // suspending them.
+        if (member && context.Items[RecentItem] is not true)
+        {
+            return PasskeyEndpoints.StaleSignIn(context, "Sign in again to put someone in a group.");
+        }
+
+        return Guid.TryParse(id, out var person) && Guid.TryParse(group, out var key) && await people.FindAsync(person) is not null
+            ? await GroupEndpoints.SetMemberAsync(key, person, member, context, groups, audit)
+            : NotFound();
     }
 
     /// <summary>What the page shows around the list.</summary>
@@ -88,13 +112,13 @@ internal static class PeopleEndpoints
             me = ManagerOf(context)!.Id.ToString(),
             applications = offered.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(a => new { client_id = a.ClientId, name = a.Name }),
             sends_mail = mail.Sends,
-            edits_groups = false, // this edition has no groups (capabilities.groups)
+            edits_groups = await settings.PeopleManagersEditGroupsAsync(),
         });
     }
 
     /// <summary>The one who asks first, then open invitations, then everyone by name.</summary>
 #pragma warning disable CA1304, CA1311 // ToLower here is the database's lower(), not this process's.
-    private static async Task<IResult> ListAsync(HttpContext context, AuthwayDbContext db, People people, TimeProvider time)
+    private static async Task<IResult> ListAsync(HttpContext context, AuthwayDbContext db, People people, Groups groups, TimeProvider time)
     {
         var query = context.Request.Query;
         var state = query["state"].ToString();
@@ -145,6 +169,12 @@ internal static class PeopleEndpoints
             var rest = await others.OrderBy(u => (u.DisplayName ?? u.Email)!.ToLower()).ThenBy(u => u.Id)
                 .Skip(Math.Max(offset - lead, 0)).Take(limit - page.Count).ToListAsync();
             page.AddRange(rest.Select(u => View(u, last: false)));
+        }
+
+        var groupsOf = await groups.OfAsync([.. page.Select(p => Guid.Parse((string)p["id"]!))]);
+        foreach (var person in page)
+        {
+            person["groups"] = groupsOf[Guid.Parse((string)person["id"]!)].Select(g => new { id = g.Id.ToString(), name = g.Name });
         }
 
         return Results.Json(new { people = page, total, limit, offset });

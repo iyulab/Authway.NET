@@ -313,6 +313,7 @@ public abstract partial class ServerTests
                 Permissions.Scopes.Email,
                 Permissions.Scopes.Profile,
                 Permissions.Prefixes.Scope + Scopes.OfflineAccess,
+                Permissions.Prefixes.Scope + "groups",
             },
             Requirements = { Requirements.Features.ProofKeyForCodeExchange },
         };

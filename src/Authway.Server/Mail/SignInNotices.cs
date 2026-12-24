@@ -44,7 +44,7 @@ internal sealed class SignInNotices(MailQueue queue, TimeProvider time)
         queue.Enqueue("sign-in change", async (services, cancellation) =>
         {
             var account = await services.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(accountId.ToString());
-            if (account is not { EmailConfirmed: true, Suspended: false, Email: { Length: > 0 } address })
+            if (account is not { EmailConfirmed: true, Suspended: false, AccountKind: not AccountKinds.Test, Email: { Length: > 0 } address })
             {
                 return;
             }

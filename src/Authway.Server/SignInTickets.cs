@@ -172,6 +172,14 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
 
     public Task SetAutomationAccountsAsync(bool on) => SetAsync(AutomationAccounts, on ? "true" : "false");
 
+    /// <summary>People managers may change who is in the installation's groups. Off unless an administrator turned it on.</summary>
+    public const string PeopleManagersEditGroups = "people_managers_edit_groups";
+
+    public async Task<bool> PeopleManagersEditGroupsAsync() =>
+        await db.Settings.AsNoTracking().Where(s => s.Name == PeopleManagersEditGroups).Select(s => s.Value).FirstOrDefaultAsync() == "true";
+
+    public Task SetPeopleManagersEditGroupsAsync(bool on) => SetAsync(PeopleManagersEditGroups, on ? "true" : "false");
+
     /// <summary>The name people see for the installation (the tenant's name), until an administrator gives it one.</summary>
     public const string DefaultName = "Default";
 

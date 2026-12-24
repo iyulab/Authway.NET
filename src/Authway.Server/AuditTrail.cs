@@ -23,6 +23,12 @@ internal static class AuditActions
     public const string UserPasskeyRevoked = "user.passkey_revoked";
     public const string UserPeopleManagerNamed = "user.people_manager_named";
     public const string UserPeopleManagerRemoved = "user.people_manager_removed";
+    public const string UserTestAccountDescribed = "user.test_account_described";
+    public const string GroupCreated = "group.created";
+    public const string GroupUpdated = "group.updated";
+    public const string GroupDeleted = "group.deleted";
+    public const string GroupMemberAdded = "group.member_added";
+    public const string GroupMemberRemoved = "group.member_removed";
     public const string InvitationCreated = "invitation.created";
     public const string InvitationResent = "invitation.resent";
     public const string InvitationRevoked = "invitation.revoked";
@@ -50,6 +56,12 @@ internal static class AuditActions
         (UserReactivated, "User account suspension lifted by an administrator"),
         (UserPeopleManagerNamed, "User named a people manager"),
         (UserPeopleManagerRemoved, "User no longer a people manager"),
+        (UserTestAccountDescribed, "Test account created or described by an administrator"),
+        (GroupCreated, "Group created"),
+        (GroupUpdated, "Group renamed or described"),
+        (GroupDeleted, "Group deleted"),
+        (GroupMemberAdded, "User added to a group"),
+        (GroupMemberRemoved, "User removed from a group"),
         (InvitationCreated, "Invitation sent"),
         (InvitationResent, "Invitation sent again"),
         (InvitationRevoked, "Invitation revoked"),

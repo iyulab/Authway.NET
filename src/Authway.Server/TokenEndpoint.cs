@@ -19,7 +19,9 @@ internal static class TokenEndpoint
     public static async Task<IResult> HandleAsync(
         HttpContext context,
         IOpenIddictApplicationManager applications,
-        UserManager<ApplicationUser> users)
+        UserManager<ApplicationUser> users,
+        Groups groups,
+        TestAccountsOption testAccounts)
     {
         var request = context.GetOpenIddictServerRequest()
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
@@ -31,7 +33,7 @@ internal static class TokenEndpoint
 
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType())
         {
-            return await ForThePersonAsync(context, request, users, applications);
+            return await ForThePersonAsync(context, request, users, applications, groups, testAccounts);
         }
 
         throw new InvalidOperationException($"The grant type {request.GrantType} is not handled.");
@@ -42,13 +44,13 @@ internal static class TokenEndpoint
     /// as long as they are still someone who can sign in: an account that has been locked
     /// or removed since gets nothing.
     /// </summary>
-    private static async Task<IResult> ForThePersonAsync(HttpContext context, OpenIddictRequest request, UserManager<ApplicationUser> users, IOpenIddictApplicationManager applications)
+    private static async Task<IResult> ForThePersonAsync(HttpContext context, OpenIddictRequest request, UserManager<ApplicationUser> users, IOpenIddictApplicationManager applications, Groups groups, TestAccountsOption testAccounts)
     {
         var principal = (await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal
             ?? throw new InvalidOperationException("The code or the refresh token cannot be read.");
 
         var user = await users.FindByIdAsync(principal.GetClaim(Claims.Subject) ?? string.Empty);
-        if (user is null || !await users.CanBeUsedAsync(user))
+        if (user is null || !await users.CanBeUsedAsync(user, testAccounts))
         {
             return Results.Forbid(
                 new AuthenticationProperties(new Dictionary<string, string?>
@@ -95,7 +97,7 @@ internal static class TokenEndpoint
             }
         }
 
-        var identity = Identities.Of(user, principal.GetScopes(), signedInAt, grant, MethodOf(principal));
+        var identity = Identities.Of(user, principal.GetScopes(), signedInAt, grant, MethodOf(principal), await groups.ToldAsync(user.Id, principal.GetScopes()));
         if (principal.GetAuthorizationId() is { } authorization)
         {
             identity.SetAuthorizationId(authorization);

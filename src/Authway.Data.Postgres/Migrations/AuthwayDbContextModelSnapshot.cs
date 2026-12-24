@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224095851_AddSelfRequestedInvitations";
+    public override string LastMigrationId => "20261224132326_AddGroupsAndTestAccounts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -230,6 +230,59 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("email_tokens");
             });
 
+        modelBuilder.Entity("Authway.Data.Group", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("groups");
+            });
+
+        modelBuilder.Entity("Authway.Data.GroupMember", b =>
+            {
+                b.Property<Guid>("GroupId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("AddedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("GroupId", "UserId");
+
+                b.HasIndex("UserId");
+
+                b.ToTable("group_members");
+            });
+
         modelBuilder.Entity("Authway.Data.Invitation", b =>
             {
                 b.Property<Guid>("Id")
@@ -346,6 +399,13 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Name");
 
                 b.ToTable("settings");
+
+                b.HasData(
+                    new
+                    {
+                        Name = "directory_lock",
+                        Value = "true"
+                    });
             });
 
         modelBuilder.Entity("Authway.Data.SignInTicket", b =>
@@ -384,6 +444,29 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.ToTable("sign_in_tickets");
+            });
+
+        modelBuilder.Entity("Authway.Data.TestAccount", b =>
+            {
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Key")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .HasColumnType("character varying(40)");
+
+                b.Property<string>("Note")
+                    .IsRequired()
+                    .HasMaxLength(400)
+                    .HasColumnType("character varying(400)");
+
+                b.HasKey("UserId");
+
+                b.HasIndex("Key")
+                    .IsUnique();
+
+                b.ToTable("test_accounts");
             });
 
         modelBuilder.Entity("Authway.Data.UserPasskey", b =>
@@ -799,6 +882,30 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ApplicationId", "Status", "Subject", "Type");
 
                 b.ToTable("OpenIddictTokens");
+            });
+
+        modelBuilder.Entity("Authway.Data.GroupMember", b =>
+            {
+                b.HasOne("Authway.Data.Group", null)
+                    .WithMany()
+                    .HasForeignKey("GroupId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Authway.Data.ApplicationUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Authway.Data.TestAccount", b =>
+            {
+                b.HasOne("Authway.Data.ApplicationUser", null)
+                    .WithOne()
+                    .HasForeignKey("Authway.Data.TestAccount", "UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Authway.Data.UserPasskey", b =>

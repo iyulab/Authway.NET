@@ -22,7 +22,7 @@ public class ApplicationUser : IdentityUser<Guid>
 
     /// <summary>
     /// Who uses the account (<see cref="AccountKinds"/>): a person, or a program an administrator operates it
-    /// for, which signs in by ticket only. Set when the account is made and never changed.
+    /// for, which signs in by ticket only, or whoever tries an application. Set when the account is made and never changed.
     /// </summary>
     public string AccountKind { get; set; } = AccountKinds.Person;
 
@@ -44,4 +44,10 @@ public static class AccountKinds
 
     /// <summary>A program an administrator operates the account for: it signs in by ticket and no other way.</summary>
     public const string Automation = "automation";
+
+    /// <summary>
+    /// Whoever tries an application on an installation that is not production: it signs in by being chosen on the
+    /// login screen and no other way (<see cref="TestAccount"/>).
+    /// </summary>
+    public const string Test = "test";
 }

@@ -93,7 +93,7 @@ internal static class SignUp
         // Someone who has an account and forgot it is sent the way back in.
         if (await services.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email) is { } account)
         {
-            if (!account.Suspended && account.AccountKind != AccountKinds.Automation)
+            if (!account.Suspended && account.AccountKind == AccountKinds.Person)
             {
                 await EmailEndpoints.MailLinkToAsync(services, account, EmailToken.PasswordReset, baseUrl, locale, cancellation);
             }

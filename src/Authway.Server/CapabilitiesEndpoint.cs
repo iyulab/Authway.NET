@@ -11,7 +11,7 @@ internal static class CapabilitiesEndpoint
     /// <summary>Who may sign up without an invitation: no one, or the people of the company's email domains.</summary>
     private static readonly string[] SignupModes = [SignupPolicy.Closed, SignupPolicy.OfDomains];
 
-    public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", (HttpContext context, Passkeys.RelyingParty relyingParty) => Results.Json(
+    public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", (HttpContext context, Passkeys.RelyingParty relyingParty, TestAccountsOption testAccounts) => Results.Json(
         new Dictionary<string, object>
         {
             ["multi_tenant"] = false,
@@ -35,5 +35,7 @@ internal static class CapabilitiesEndpoint
             ["client_provider_apps"] = false,
             ["ciba"] = false,
             ["administrator_created_accounts"] = true,
+            ["groups"] = true,
+            ["test_accounts"] = testAccounts.Enabled,
         }));
 }

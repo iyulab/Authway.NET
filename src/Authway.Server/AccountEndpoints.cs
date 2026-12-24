@@ -124,6 +124,12 @@ internal static class AccountEndpoints
             return UserToken.Unauthorized();
         }
 
+        // Everyone who chooses a test account shares it: one of them would shut out the others.
+        if (user.AccountKind == AccountKinds.Test)
+        {
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "test_account_not_allowed", "A test account cannot change itself; an administrator describes it.");
+        }
+
         var (body, bad) = await ReadBodyAsync(context.Request);
         if (bad is not null)
         {

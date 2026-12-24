@@ -4,6 +4,7 @@ using Authway.Server;
 using Authway.Server.Flows;
 using Authway.Data.Postgres;
 using Authway.Data.SqlServer;
+using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -105,6 +106,9 @@ builder.Services.AddScoped<Consents>();
 builder.Services.AddScoped<SignInTickets>();
 builder.Services.AddScoped<People>();
 builder.Services.AddScoped<InstallationSettings>();
+builder.Services.AddScoped<Groups>();
+builder.Services.AddScoped<TestAccounts>();
+builder.Services.AddSingleton<TestAccountsOption>();
 builder.Services.AddSingleton<TicketSignIns>();
 
 if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue("Authway:Dev:Seed", false))
@@ -144,13 +148,13 @@ builder.Services.AddOpenIddict()
                .AllowRefreshTokenFlow()
                .AllowClientCredentialsFlow();
 
-        options.RegisterScopes(Scopes.Email, Scopes.Profile, Scopes.OfflineAccess);
+        options.RegisterScopes(Scopes.Email, Scopes.Profile, Scopes.OfflineAccess, GroupsTold.Scope);
 
         ErrorPage.Add(options);
         SecretMethods.Add(options);
 
         // What a token says, as the discovery document advertises it.
-        options.RegisterClaims(Claims.Subject, Identities.TenantId, Claims.Email, Claims.EmailVerified, Claims.Name, Claims.AuthenticationTime, Claims.AuthenticationMethodReference);
+        options.RegisterClaims(Claims.Subject, Identities.TenantId, Claims.Email, Claims.EmailVerified, Claims.Name, Claims.AuthenticationTime, Claims.AuthenticationMethodReference, GroupsTold.Claim);
 
         // A client proves itself with its secret — in the body of the request or as HTTP Basic, whichever it was
         // registered with (SecretMethods). The metadata does not offer a signed assertion: no client can be registered
@@ -167,6 +171,27 @@ builder.Services.AddOpenIddict()
                 context.Metadata["request_uri_parameter_supported"] = false;
                 return default;
             }).SetOrder(int.MaxValue - 1));
+
+        // OpenIddict answers a scope the application may not ask for with invalid_request; the error for it is
+        // invalid_scope (RFC 6749 §4.1.2.1), which tells the application's developer what to change.
+        options.AddEventHandler<OpenIddict.Server.OpenIddictServerEvents.ValidateAuthorizationRequestContext>(builder =>
+            builder.UseInlineHandler(async context =>
+            {
+                var applications = context.Transaction.GetHttpRequest()!.HttpContext.RequestServices.GetRequiredService<IOpenIddictApplicationManager>();
+                if (await applications.FindByClientIdAsync(context.ClientId!) is not { } application)
+                {
+                    return;
+                }
+
+                foreach (var scope in context.Request.GetScopes())
+                {
+                    if (scope is not (Scopes.OpenId or Scopes.OfflineAccess) && !await applications.HasPermissionAsync(application, Permissions.Prefixes.Scope + scope))
+                    {
+                        context.Reject(Errors.InvalidScope, "This application is not registered for a scope it asked for.");
+                        return;
+                    }
+                }
+            }).SetOrder(OpenIddict.Server.OpenIddictServerHandlers.Authentication.ValidateScopePermissions.Descriptor.Order - 1));
 
         // An application is registered for the resource servers its tokens are for (its `audience`), which the token
         // endpoint holds a request to: OpenIddict's per-application permissions for them are not used, and a request
@@ -223,6 +248,9 @@ builder.Services.AddOpenIddict()
     });
 
 var app = builder.Build();
+
+// Refuses to start where the option is on and may not be, before anything is served.
+_ = app.Services.GetRequiredService<TestAccountsOption>();
 
 ProxyHeaders.Use(app);
 HttpsOnly.Use(app);

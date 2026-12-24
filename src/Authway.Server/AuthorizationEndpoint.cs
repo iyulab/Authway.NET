@@ -34,6 +34,7 @@ internal static class AuthorizationEndpoint
         Consents consents,
         TicketSignIns ticketSignIns,
         SignInManager<ApplicationUser> signIn,
+        TestAccountsOption testAccounts,
         TimeProvider time)
     {
         var request = context.GetOpenIddictServerRequest()
@@ -58,22 +59,30 @@ internal static class AuthorizationEndpoint
         var session = await context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var authenticatedAt = AuthTime.Of(session);
 
-        // A sign-in a ticket answered, handed over to this browser: the account it signed in, now. A person's
-        // account gets the session a sign-in gives; one a program operates gets none, so that its next request
-        // asks for a sign-in again.
+        // A test account's session is not one where the installation does not have them on, nor for the account screen.
+        if (AuthTime.MethodOf(session) == Identities.ByChoice && (!testAccounts.Enabled || await applications.IsSystemAsync(application)))
+        {
+            authenticatedAt = null;
+        }
+
+        // A sign-in answered outside the browser (a ticket, a test account chosen), handed over to this browser: the
+        // account it signed in, now. A person's account, and a test account, get the session a sign-in gives; one a
+        // program operates gets none, so that its next request asks for a sign-in again.
         ApplicationUser? byTicket = null;
+        var method = AuthTime.MethodOf(session);
         if (ticketSignIns.Take(request.GetParameter(TicketSignIns.Parameter)?.ToString(), request.ClientId!, context) is { } handedOver)
         {
             byTicket = await users.FindByIdAsync(handedOver.UserId);
-            if (byTicket is null || byTicket.Suspended)
+            if (byTicket is null || byTicket.Suspended || !testAccounts.Admits(byTicket))
             {
                 return Refuse(Errors.LoginRequired, "The user is not signed in.");
             }
 
             authenticatedAt = time.GetUtcNow();
+            method = byTicket.AccountKind == AccountKinds.Test ? Identities.ByChoice : Identities.ByTicket;
             if (byTicket.AccountKind != AccountKinds.Automation)
             {
-                await signIn.SignInAsync(byTicket, AuthTime.Of(false, authenticatedAt.Value, Identities.ByTicket));
+                await signIn.SignInAsync(byTicket, AuthTime.Of(false, authenticatedAt.Value, method));
             }
         }
 
@@ -150,7 +159,7 @@ internal static class AuthorizationEndpoint
             return Results.Redirect($"{ConsentScreen}?flow={Uri.EscapeDataString(ask.Id)}");
         }
 
-        var identity = Identities.Of(user, consent.Scopes, authenticatedAt!.Value, named.Length > 0 ? named.Distinct(StringComparer.Ordinal) : null, byTicket is null ? AuthTime.MethodOf(session) : Identities.ByTicket);
+        var identity = Identities.Of(user, consent.Scopes, authenticatedAt!.Value, named.Length > 0 ? named.Distinct(StringComparer.Ordinal) : null, method);
         identity.SetAuthorizationId(consent.AuthorizationId);
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }

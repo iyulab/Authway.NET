@@ -21,7 +21,7 @@ internal static class UserToken
         var result = await context.AuthenticateAsync(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         var subject = result.Succeeded ? result.Principal?.GetClaim(Claims.Subject) : null;
         var user = subject is not null && Guid.TryParse(subject, out _) ? await users.FindByIdAsync(subject) : null;
-        if (user is null || !await users.CanBeUsedAsync(user))
+        if (user is null || !await users.CanBeUsedAsync(user, context.RequestServices.GetRequiredService<TestAccountsOption>()))
         {
             context.Response.Headers.WWWAuthenticate = "Bearer";
             return (null, null);

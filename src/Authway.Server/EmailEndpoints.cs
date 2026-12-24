@@ -101,8 +101,8 @@ internal static partial class EmailEndpoints
 
         // Nothing is sent to an account that is suspended (it could not use the link), to one whose address is
         // verified already or is its administrator's word (a program's account), or to one that has been sent
-        // several lately.
-        if (account is null || account.Suspended
+        // several lately; nor to a test account, which no way in is added to.
+        if (account is null || account.Suspended || account.AccountKind == AccountKinds.Test
             || (purpose == EmailToken.Verification && (account.EmailConfirmed || account.AccountKind == AccountKinds.Automation)))
         {
             return;
@@ -196,9 +196,9 @@ internal static partial class EmailEndpoints
             return Refuse("token_expired", "Verification token has expired");
         }
 
-        // Sent before the account was suspended, or before it was a program's, the link changes nothing.
+        // Sent before the account was suspended, or to an account that is not a person's, the link changes nothing.
         var account = await users.FindByIdAsync(link.UserId.ToString());
-        if (account is null || account.Suspended || account.AccountKind == AccountKinds.Automation)
+        if (account is null || account.Suspended || account.AccountKind != AccountKinds.Person)
         {
             return Problems.Refuse(StatusCodes.Status404NotFound, "invalid_token", "Invalid or expired verification token");
         }
@@ -365,7 +365,7 @@ internal static partial class EmailEndpoints
         }
 
         var account = await users.FindByIdAsync(link.UserId.ToString());
-        if (account is null)
+        if (account is null || account.AccountKind == AccountKinds.Test)
         {
             return (null, null, Refuse("invalid_token", "Invalid or expired reset token"));
         }

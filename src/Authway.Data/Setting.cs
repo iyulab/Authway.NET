@@ -6,6 +6,12 @@ namespace Authway.Data;
 /// </summary>
 public class Setting
 {
+    /// <summary>
+    /// Not a setting but the row that changes to groups and test accounts hold while they last, so that they take
+    /// turns. The migrations put it there.
+    /// </summary>
+    public const string DirectoryLock = "directory_lock";
+
     /// <summary>The setting's name, as the contract names it (<c>automation_accounts</c>).</summary>
     public required string Name { get; set; }
 

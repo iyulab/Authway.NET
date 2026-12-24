@@ -109,7 +109,7 @@ internal static partial class LoginFlowEndpoints
         });
         var user = asserted.Succeeded ? asserted.User! : null;
         var refused = user is null ? asserted.Failure?.Message ?? "not verified"
-            : user.AccountKind == AccountKinds.Automation ? "passkey of an account a program operates"
+            : user.AccountKind != AccountKinds.Person ? "passkey of an account that is not a person's"
             : null;
         if (refused is not null)
         {

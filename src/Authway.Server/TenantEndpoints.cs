@@ -34,6 +34,7 @@ internal static class TenantEndpoints
         }
 
         bool? automation = null;
+        var managersEditGroups = false;
         IReadOnlyList<string>? domains = null;
         string? mode = null;
         string? scope = null;
@@ -100,7 +101,7 @@ internal static class TenantEndpoints
                     continue;
                 }
 
-                if (setting.Name != InstallationSettings.AutomationAccounts)
+                if (setting.Name is not (InstallationSettings.AutomationAccounts or InstallationSettings.PeopleManagersEditGroups))
                 {
                     return Refuse("invalid_request", $"This installation does not keep the setting {setting.Name}.", $"settings.{setting.Name}");
                 }
@@ -110,7 +111,8 @@ internal static class TenantEndpoints
                     return Refuse("invalid_request", $"{setting.Name} is true or false.", $"settings.{setting.Name}");
                 }
 
-                automation = setting.Value.ValueKind == JsonValueKind.True;
+                var isOn = setting.Value.ValueKind == JsonValueKind.True;
+                (automation, managersEditGroups) = setting.Name == InstallationSettings.AutomationAccounts ? (isOn, managersEditGroups) : (automation, isOn);
             }
         }
 
@@ -131,6 +133,7 @@ internal static class TenantEndpoints
         if (automation is { } on)
         {
             await settings.SetAutomationAccountsAsync(on);
+            await settings.SetPeopleManagersEditGroupsAsync(managersEditGroups);
             await settings.SetSignupAsync(domains, mode, scope);
         }
 
@@ -160,6 +163,7 @@ internal static class TenantEndpoints
             ["settings"] = new Dictionary<string, object>
             {
                 [InstallationSettings.AutomationAccounts] = await settings.AutomationAccountsAsync(),
+                [InstallationSettings.PeopleManagersEditGroups] = await settings.PeopleManagersEditGroupsAsync(),
                 [SignupPolicy.AllowedDomains] = signup.Domains,
                 [SignupPolicy.SignupMode] = signup.Mode,
                 [SignupPolicy.InviteScope] = signup.Scope,

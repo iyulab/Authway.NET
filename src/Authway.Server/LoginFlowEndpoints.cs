@@ -27,6 +27,11 @@ internal static partial class LoginFlowEndpoints
         flows.MapGet("/{flow}/social/{provider}", SocialAsync);
         flows.MapPost("/{flow}/password", SubmitPasswordAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
         flows.MapPost("/{flow}/ticket", SubmitTicketAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
+        if (app.ServiceProvider.GetRequiredService<TestAccountsOption>().Enabled)
+        {
+            flows.MapPost("/{flow}/test-account", ChooseTestAccountAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
+        }
+
         flows.MapPost("/{flow}/passkey/begin", BeginPasskeyAsync).RefuseCrossSite();
         flows.MapPost("/{flow}/passkey/finish", FinishPasskeyAsync).RefuseCrossSite().RequireRateLimiting(SignInLimit.Policy);
     }
@@ -58,7 +63,7 @@ internal static partial class LoginFlowEndpoints
     internal static IResult SignInMethodNotAllowed() =>
         Problems.Refuse(StatusCodes.Status403Forbidden, "sign_in_method_not_allowed", "This sign-in method is not available for this application.");
 
-    private static async Task<IResult> GetAsync(string flow, HttpContext context, IFlowStore store, IOpenIddictApplicationManager applications)
+    private static async Task<IResult> GetAsync(string flow, HttpContext context, IFlowStore store, IOpenIddictApplicationManager applications, TestAccounts testAccounts)
     {
         var state = store.Find(flow, FlowKind.Login, out var open);
         if (state != FlowState.Open)
@@ -88,6 +93,7 @@ internal static partial class LoginFlowEndpoints
             signup.Mode,
             signsUp ? signup.Domains : null,
             signsUp && methods.Contains(PasswordMethod) ? true : null,
+            await testAccounts.OfferedAsync(await applications.FindByClientIdAsync(open.ClientId) is { } application && !await applications.IsSystemAsync(application)),
             HintsOf(open)), LoginFlowJson.Options);
     }
 
@@ -180,12 +186,12 @@ internal static partial class LoginFlowEndpoints
             return InvalidCredentials();
         }
 
-        // An account a program operates signs in by ticket and no other way: a password set through its mailbox
-        // is refused as a wrong one is.
-        if (user.AccountKind == AccountKinds.Automation)
+        // An account that is not a person's has one way in of its own: a password set through its mailbox is refused as
+        // a wrong one is.
+        if (user.AccountKind != AccountKinds.Person)
         {
             store.Fail(flow);
-            await audit.RefusedSignInAsync(context, user.Id, user.Email, "password for an account a program operates");
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, "password for an account that is not a person's");
             return InvalidCredentials();
         }
 
@@ -257,6 +263,7 @@ internal static partial class LoginFlowEndpoints
         var user = userId is { } id ? await users.FindByIdAsync(id.ToString()) : null;
         var refused = user is null ? "not a ticket of this application"
             : user.Suspended ? "suspended"
+            : user.AccountKind == AccountKinds.Test ? "ticket for a test account"
             : user.AccountKind == AccountKinds.Automation
                 ? (await settings.AutomationAccountsAsync() ? null : "accounts a program operates are not allowed")
                 : await WaysIn.OfItsOwnAsync(users, user) ? "the account has a way in of its own"
@@ -272,6 +279,65 @@ internal static partial class LoginFlowEndpoints
         var key = handOver.Keep(user!.Id.ToString(), open.ClientId, open.Browser);
         await people.SignedInAsync(user.Id, time.GetUtcNow());
         await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email);
+        return Results.Json(new Redirect("redirect", QueryHelpers.AddQueryString(open.ContinueTo, TicketSignIns.Parameter, key)), LoginFlowJson.Options);
+    }
+
+    /// <summary>
+    /// Signs the flow in as the test account named. Nothing is proved, so it answers for test accounts alone and never at
+    /// the account screen, where one could change the installation. As with a ticket, the answer hands the sign-in over to
+    /// the browser that follows it: a program may choose for the browser it drives.
+    /// </summary>
+    private static async Task<IResult> ChooseTestAccountAsync(
+        string flow,
+        TestAccountRequest? body,
+        HttpContext context,
+        IFlowStore store,
+        TestAccounts testAccounts,
+        TicketSignIns handOver,
+        IOpenIddictApplicationManager applications,
+        People people,
+        TimeProvider time,
+        AuditTrail audit)
+    {
+        using var hold = await store.HoldAsync(flow);
+        var state = store.Find(flow, FlowKind.Login, out var open);
+        if (state != FlowState.Open || open!.Browser is null)
+        {
+            return state == FlowState.Expired ? Problems.ExpiredFlow() : Problems.UnknownFlow();
+        }
+
+        if (string.IsNullOrEmpty(body?.Key))
+        {
+            return Problems.Refuse(StatusCodes.Status400BadRequest, "invalid_request", "key is required.", field: "key");
+        }
+
+        if (await applications.FindByClientIdAsync(open.ClientId) is not { } application || !await applications.IsOnAsync(application))
+        {
+            store.Complete(flow);
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "unauthorized_client", "This application is turned off.");
+        }
+
+        if (await applications.IsSystemAsync(application))
+        {
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "test_account_not_allowed", "Test accounts do not open the account screen.");
+        }
+
+        if (await testAccounts.UserOfAsync(body.Key) is not { } user)
+        {
+            return TestAccounts.NotFound();
+        }
+
+        if (user.Suspended)
+        {
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, "suspended");
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "account_suspended", "This account has been suspended.");
+        }
+
+        store.Complete(flow);
+        var key = handOver.Keep(user.Id.ToString(), open.ClientId, open.Browser);
+        await people.SignedInAsync(user.Id, time.GetUtcNow());
+        await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email,
+            details: new Dictionary<string, object?> { ["method"] = Identities.ByChoice });
         return Results.Json(new Redirect("redirect", QueryHelpers.AddQueryString(open.ContinueTo, TicketSignIns.Parameter, key)), LoginFlowJson.Options);
     }
 
@@ -304,6 +370,8 @@ internal static partial class LoginFlowEndpoints
 
     private sealed record TicketRequest(string? Ticket);
 
+    private sealed record TestAccountRequest(string? Key);
+
     private sealed record Redirect(string Next, string RedirectTo);
 
     private sealed record LoginFormClient(string ClientId, IReadOnlyList<string> SignInMethods);
@@ -320,5 +388,6 @@ internal static partial class LoginFlowEndpoints
         string SignupMode,
         IReadOnlyList<string>? SignupDomains,
         bool? SignupLink,
+        IReadOnlyList<TestAccountChoice>? TestAccounts,
         LoginFormHints? Hints);
 }

@@ -159,14 +159,15 @@ internal static class UserEndpoints
             return Problems.Refuse(StatusCodes.Status403Forbidden, "account_suspended", "This account has been suspended.");
         }
 
-        var allowed = user.AccountKind == AccountKinds.Automation
-            ? await settings.AutomationAccountsAsync()
-            : !await WaysIn.OfItsOwnAsync(users, user);
-        if (!allowed)
+        var refused = user.AccountKind switch
         {
-            return Problems.Refuse(StatusCodes.Status403Forbidden, "ticket_not_allowed", user.AccountKind == AccountKinds.Automation
-                ? "This installation does not allow accounts a program operates."
-                : "This account has a way in of its own.");
+            AccountKinds.Test => "A test account is signed in to by being chosen on the login screen.",
+            AccountKinds.Automation => await settings.AutomationAccountsAsync() ? null : "This installation does not allow accounts a program operates.",
+            _ => await WaysIn.OfItsOwnAsync(users, user) ? "This account has a way in of its own." : null,
+        };
+        if (refused is not null)
+        {
+            return Problems.Refuse(StatusCodes.Status403Forbidden, "ticket_not_allowed", refused);
         }
 
         var (ticket, expiresAt) = await tickets.IssueAsync(user.Id, clientId);
@@ -306,9 +307,9 @@ internal static class UserEndpoints
             }
 
             user.PeopleManager = manager.ValueKind == System.Text.Json.JsonValueKind.True;
-            if (user.PeopleManager && user.AccountKind == AccountKinds.Automation)
+            if (user.PeopleManager && user.AccountKind != AccountKinds.Person)
             {
-                return Problems.Refuse(StatusCodes.Status409Conflict, "cannot_manage_people", "An account a program operates cannot manage people.", field: "people_manager");
+                return Problems.Refuse(StatusCodes.Status409Conflict, "cannot_manage_people", "Only a person's account can manage people.", field: "people_manager");
             }
         }
 

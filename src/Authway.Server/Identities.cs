@@ -26,6 +26,9 @@ internal static class Identities
     /// <summary>How an account signs in with a ticket an administrator asked for, as <c>amr</c> names it.</summary>
     public const string ByTicket = "ticket";
 
+    /// <summary>How a test account signs in, by being chosen, as <c>amr</c> names it.</summary>
+    public const string ByChoice = "test";
+
     /// <summary>
     /// How a person signs in with a passkey, as <c>amr</c> names it: a key their device holds (<c>hwk</c>) that the
     /// device unlocked only for them, so two factors at once (<c>mfa</c>). Methods are kept separated by spaces.
@@ -37,7 +40,7 @@ internal static class Identities
     /// for. The access token says who and how to reach them; the ID token says
     /// what the application asked about them (<c>email</c>, <c>profile</c>).
     /// </summary>
-    public static ClaimsIdentity Of(ApplicationUser user, IEnumerable<string> scopes, DateTimeOffset authenticatedAt, IEnumerable<string>? audiences = null, string method = ByPassword)
+    public static ClaimsIdentity Of(ApplicationUser user, IEnumerable<string> scopes, DateTimeOffset authenticatedAt, IEnumerable<string>? audiences = null, string method = ByPassword, GroupsTold? groups = null)
     {
         var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
         identity.SetClaim(Claims.Subject, user.Id.ToString());
@@ -59,6 +62,7 @@ internal static class Identities
             identity.SetClaim(PeopleManager, true);
         }
 
+        groups?.AddTo(identity);
         identity.AddClaim(new Claim(Claims.AuthenticationTime, authenticatedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
         identity.SetScopes(scopes);
 
@@ -87,6 +91,8 @@ internal static class Identities
                 break;
             case TenantId:
             case AccountKind:
+            case GroupsTold.Claim:
+            case GroupsTold.OverageClaim:
             case Claims.AuthenticationMethodReference:
                 yield return Destinations.AccessToken;
                 yield return Destinations.IdentityToken;

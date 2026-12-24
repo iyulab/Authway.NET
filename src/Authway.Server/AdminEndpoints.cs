@@ -21,6 +21,12 @@ internal static class AdminEndpoints
         ClientEndpoints.Map(admin);
         InvitationEndpoints.Map(admin);
         UserEndpoints.Map(admin);
+        GroupEndpoints.Map(admin);
+        if (app.ServiceProvider.GetRequiredService<TestAccountsOption>().Enabled)
+        {
+            TestAccountEndpoints.Map(admin);
+        }
+
         Passkeys.PasskeyEndpoints.MapAdmin(admin);
         TenantEndpoints.Map(admin);
         AuditEndpoints.Map(admin);

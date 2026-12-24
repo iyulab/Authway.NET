@@ -36,6 +36,15 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
     /// <summary>The settings an administrator keeps for the installation.</summary>
     public DbSet<Setting> Settings => Set<Setting>();
 
+    /// <summary>The groups of the installation's people.</summary>
+    public DbSet<Group> Groups => Set<Group>();
+
+    /// <summary>Who is in which group.</summary>
+    public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
+
+    /// <summary>The accounts for trying applications.</summary>
+    public DbSet<TestAccount> TestAccounts => Set<TestAccount>();
+
     /// <summary>What was done, by whom: the audit log.</summary>
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
@@ -114,6 +123,37 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
             setting.ToTable("settings");
             setting.HasKey(s => s.Name);
             setting.Property(s => s.Name).HasMaxLength(64);
+            setting.HasData(new Setting { Name = Setting.DirectoryLock, Value = "true" });
+        });
+
+        // Lengths are twice the contract's: it counts characters, a database may count UTF-16 units.
+        builder.Entity<Group>(group =>
+        {
+            group.ToTable("groups");
+            group.HasKey(g => g.Id);
+            group.Property(g => g.Name).HasMaxLength(200);
+            group.Property(g => g.NormalizedName).HasMaxLength(200);
+            group.Property(g => g.Description).HasMaxLength(1000);
+            group.HasIndex(g => g.NormalizedName).IsUnique();
+        });
+
+        builder.Entity<GroupMember>(member =>
+        {
+            member.ToTable("group_members");
+            member.HasKey(m => new { m.GroupId, m.UserId });
+            member.HasOne<Group>().WithMany().HasForeignKey(m => m.GroupId).IsRequired();
+            member.HasOne<ApplicationUser>().WithMany().HasForeignKey(m => m.UserId).IsRequired();
+            member.HasIndex(m => m.UserId);
+        });
+
+        builder.Entity<TestAccount>(account =>
+        {
+            account.ToTable("test_accounts");
+            account.HasKey(a => a.UserId);
+            account.Property(a => a.Key).HasMaxLength(40);
+            account.Property(a => a.Note).HasMaxLength(400);
+            account.HasOne<ApplicationUser>().WithOne().HasForeignKey<TestAccount>(a => a.UserId).IsRequired();
+            account.HasIndex(a => a.Key).IsUnique();
         });
 
         builder.Entity<AuditLog>(entry =>
