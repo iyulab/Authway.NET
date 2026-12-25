@@ -73,6 +73,12 @@ public abstract class ServerFixture : IAsyncLifetime, IServerFixture
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment(environment);
+                // There from the first line of the program, as an installation's settings are, and over the fixture's own.
+                foreach (var (name, value) in configuration ?? new Dictionary<string, string?>())
+                {
+                    builder.UseSetting(name, value);
+                }
+
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(configuration ?? new Dictionary<string, string?>()));
                 builder.ConfigureServices(services ?? (_ => { }));
             })

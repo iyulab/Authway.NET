@@ -43,6 +43,11 @@ if (builder.Configuration.GetValue("Authway:Database:MigrateOnStart", true))
     builder.Services.AddHostedService<MigrateOnStart>();
 }
 
+// Then the stored key ring is brought under the installation's certificate, before anything reads it.
+var keyRingCertificates = new KeyRingCertificates(builder.Configuration);
+builder.Services.AddSingleton(keyRingCertificates);
+builder.Services.AddHostedService<ProtectKeyRing>();
+
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
     {
@@ -80,11 +85,11 @@ builder.Services.ConfigureApplicationCookie(options =>
     };
 });
 
-// The key ring that protects the session cookie, the links mailed for an address and the server's own keys is
-// kept in the database, so none of them is lost when the server restarts or moves to another machine.
-builder.Services.AddDataProtection()
-    .SetApplicationName("Authway")
-    .PersistKeysToDbContext<AuthwayDbContext>();
+// The key ring that protects the session cookie and the server's own keys is kept in the database, so neither is
+// lost when the server restarts or moves to another machine.
+KeyRingCertificates.Add(
+    builder.Services.AddDataProtection().SetApplicationName("Authway").PersistKeysToDbContext<AuthwayDbContext>(),
+    keyRingCertificates);
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ServerKeys>();
 
 builder.Services.AddAuthwayMail();

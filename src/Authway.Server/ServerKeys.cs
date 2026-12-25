@@ -13,8 +13,8 @@ namespace Authway.Server;
 /// codes, refresh tokens), kept in the database: the installation is one process and one database, so the keys
 /// survive a restart and every server on the database uses the same ones, with nothing to set up. A key is made
 /// the first time the installation needs one. Its private part is stored protected by the data protection key
-/// ring, which is kept in the same database — whoever can read the database can read the keys, as they can
-/// read everything else the installation keeps.
+/// ring, which is kept in the same database: whoever can read the database can read the keys, unless the ring is
+/// under a certificate (<see cref="KeyRingCertificates"/>).
 /// </summary>
 internal sealed class ServerKeys(IServiceScopeFactory scopes, IDataProtectionProvider protection, TimeProvider time)
     : IConfigureOptions<OpenIddictServerOptions>

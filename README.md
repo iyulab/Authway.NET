@@ -37,6 +37,9 @@ The server reads its settings from configuration (environment variables use `__`
 | `Authway:Proxy:ForwardedHeaders` | `true` when a reverse proxy that ends TLS (IIS, a load balancer, an ingress) sits in front: the server then takes the address the person used from `X-Forwarded-Proto`, `-Host` and `-For`, so the issuer and the redirects name that address and the server answers over the https the person used. Default `false`. |
 | `Authway:Proxy:KnownProxies`, `Authway:Proxy:KnownNetworks` | The proxies to believe, as addresses and as networks (`10.0.0.0/8`). Anyone can send those headers, so they are read only from these; with neither list, only a proxy on the same machine is believed. |
 | `Authway:Proxy:HttpsPort` | The port people reach the server at over https, where a browser that came over plain http is sent. Default `443`. Outside development a page asked for over plain http is sent to https, and https answers carry HSTS; the API, the protocol endpoints and `/health` are not redirected (a backend or a probe may call them at an internal http address). |
+| `Authway:Keys:Certificate:File`, `Authway:Keys:Certificate:Password` | A certificate with its RSA private key (PKCS #12, `.pfx`) that the keys in the database are protected with ([below](#the-servers-keys)). Without one, whoever can read the database can read them. |
+| `Authway:Keys:Certificate:Thumbprint` | The same, for a certificate in the personal store of the server's account or of the machine, instead of a file. |
+| `Authway:Keys:PreviousCertificates:0:File`, `Password` or `Thumbprint` | The certificate that was replaced, for the first start with the new one. |
 | `Authway:Audit:RetentionDays` | How long audit entries are kept (default 365, at least 30); the ones past it are removed once a day. |
 
 An installation is one tenant. What it does not offer is said by `GET /api/v1/capabilities`, and a call for
@@ -62,13 +65,31 @@ service name is `Authway`. Give the service its settings as machine environment 
 `appsettings.Production.json` next to the executable. A service installation has not been exercised in this
 repository's tests.
 
+Outside development, set `Authway:Ui:BaseUrl` to the address people open the sign-in screens at: the links mailed to
+them (an invitation, a verification, a password reset) are made from it, and without it none is mailed.
+
+### The server's keys
+
 The keys the server signs tokens with and encrypts authorization codes and refresh tokens with are made the first
 time it runs and kept in its database (`server_keys`), protected by ASP.NET Core's data protection key ring, which is
 kept in the same database (`data_protection_keys`). Every server on the database uses the same keys, and a restart
-keeps the tokens already issued; there is nothing to configure. Whoever can read the database can therefore read
-the keys, as they can read the accounts — guard the database and its backups accordingly. Outside development, set
-`Authway:Ui:BaseUrl` to the address people open the sign-in screens at: the links mailed to them (an invitation, a
-verification, a password reset) are made from it, and without it none is mailed.
+keeps the tokens already issued; there is nothing to configure. Whoever can read the database, or a backup of it, can
+then read the keys and sign tokens as this server.
+
+Name a certificate (`Authway:Keys:Certificate`) to separate the two: the key ring is stored encrypted for it, and the
+database alone no longer gives the keys away.
+
+- **Any RSA certificate will do**, a self-signed one included; nobody else sees it. It goes on working after its last
+  day. Keep a copy of it, with its private key, apart from the database's backups: without it the keys cannot be read.
+- **Naming one later** brings the keys already stored under it when the server starts, and they stay the same: nobody
+  is signed out. A backup made before still holds them as they were — remove it, or make new keys (below).
+- **Several servers on one database** need the same setting: stop them all, then start them with it.
+- **To replace it**, name the new one as `Certificate` and the old one under `PreviousCertificates` for one start; the
+  old one can be removed afterwards.
+- **A server without the certificate its keys are under does not start**, and names the certificate it needs.
+- **To make new keys**, when someone may have read them or the certificate is lost: stop the server, delete the rows of
+  `server_keys` and `data_protection_keys`, and start it. Everyone signs in again, the tokens issued before stop
+  working, mailed links go on working, and applications that keep the published keys must read them anew.
 
 ## Conformance
 
