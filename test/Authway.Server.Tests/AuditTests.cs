@@ -44,6 +44,28 @@ public abstract partial class ServerTests
     }
 
     [Fact]
+    public async Task TheLogOfAnAccount_HasWhatItDid_AndWhatWasDoneToIt()
+    {
+        var admin = AdminClient(AdminKey);
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var id = await PersonIdAsync(address);
+        var browser = server.CreateClient(followRedirects: false);
+        var flow = await StartAsync(browser, application, Pkce.New().Challenge);
+        await browser.PostAsJsonAsync(new Uri($"/api/v1/login-flows/{flow}/password", UriKind.Relative), new { email = address, password = "not-the-password" });
+        await SignInAndGetCodeAsync(server.CreateClient(followRedirects: false), application, address, Pkce.New());
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(UserAt(id), new { name = "Pat" })).StatusCode);
+
+        var entries = await AuditEntriesAsync(admin, $"user_id={id}");
+        Assert.Superset(new HashSet<string?> { "user.login", "user.login_failed", "user.updated" }, entries.Select(e => e.GetProperty("action").GetString()).ToHashSet());
+        Assert.All(entries, e => Assert.Contains(id, new[] { e.GetProperty("actor_id").GetString(), e.GetProperty("resource_id").GetString() }));
+        Assert.All(entries, e => Assert.Equal(address, e.GetProperty("resource_email").GetString()));
+
+        // Once it is gone, so is its address.
+        Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync(UserAt(id))).StatusCode);
+        Assert.All(await AuditEntriesAsync(admin, $"user_id={id}"), e => Assert.False(e.TryGetProperty("resource_email", out _)));
+    }
+
+    [Fact]
     public async Task ASignInFlow_SubmittedAgain_IsTheSameSignIn_AndIsWrittenDownOnce()
     {
         // The screen stays up while the browser follows the redirect, so the same flow is answered twice.
@@ -149,6 +171,7 @@ public abstract partial class ServerTests
     [InlineData("severity=loud", "severity")]
     [InlineData("success=maybe", "success")]
     [InlineData("actor_id=not-an-id", "actor_id")]
+    [InlineData("user_id=not-an-id", "user_id")]
     [InlineData("start_time=yesterday", "start_time")]
     [InlineData("end_time=2026-11-04", "end_time")]
     [InlineData("limit=0", "limit")]

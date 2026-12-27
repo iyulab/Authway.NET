@@ -55,6 +55,17 @@ internal static class AuditEndpoints
             entries = entries.Where(e => e.ActorId == actorId);
         }
 
+        if (query["user_id"].ToString() is { Length: > 0 } user)
+        {
+            if (!Guid.TryParse(user, out var userId))
+            {
+                return Invalid("user_id must be a user id", "user_id");
+            }
+
+            var about = userId.ToString();
+            entries = entries.Where(e => e.ActorId == userId || (e.ResourceType == "user" && e.ResourceId == about));
+        }
+
         if (query["action"].ToString() is { Length: > 0 } action)
         {
             if (!AuditActions.IsKnown(action))
@@ -131,11 +142,28 @@ internal static class AuditEndpoints
         var page = await entries.OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Id).Skip(offset).Take(limit).ToListAsync();
         return Results.Json(new Dictionary<string, object>
         {
-            ["logs"] = page.Select(ToJson).ToList(),
+            ["logs"] = await WithAddressesAsync(db, page),
             ["total"] = total,
             ["limit"] = limit,
             ["offset"] = offset,
         });
+    }
+
+    /// <summary>The entries, each about an account with the address the account has now.</summary>
+    private static async Task<List<Dictionary<string, object?>>> WithAddressesAsync(AuthwayDbContext db, List<AuditLog> page)
+    {
+        var accounts = page.Where(e => e.ResourceType == "user").Select(e => Guid.TryParse(e.ResourceId, out var id) ? id : Guid.Empty).Distinct().ToList();
+        var addresses = await db.Users.AsNoTracking().Where(u => accounts.Contains(u.Id)).ToDictionaryAsync(u => u.Id.ToString(), u => u.Email);
+        return [.. page.Select(e =>
+        {
+            var json = ToJson(e);
+            if (e.ResourceType == "user" && e.ResourceId is { } id && addresses.TryGetValue(id, out var address))
+            {
+                json["resource_email"] = address;
+            }
+
+            return json;
+        })];
     }
 
     private static async Task<IResult> GetAsync(string id, AuthwayDbContext db)
