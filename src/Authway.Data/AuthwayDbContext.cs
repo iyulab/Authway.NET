@@ -33,6 +33,12 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
     /// <summary>The links mailed to prove an address or to choose a new password.</summary>
     public DbSet<EmailToken> EmailTokens => Set<EmailToken>();
 
+    /// <summary>The addresses accounts moved away from lately.</summary>
+    public DbSet<HeldAddress> HeldAddresses => Set<HeldAddress>();
+
+    /// <summary>The addresses administrators ask people to move to.</summary>
+    public DbSet<ProposedAddress> ProposedAddresses => Set<ProposedAddress>();
+
     /// <summary>The tickets administrators asked for to sign an account in.</summary>
     public DbSet<SignInTicket> SignInTickets => Set<SignInTicket>();
 
@@ -123,6 +129,29 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
             token.HasIndex(t => t.TokenHash).IsUnique();
             // How many links an account was sent lately.
             token.HasIndex(t => new { t.UserId, t.Purpose, t.CreatedAt });
+        });
+
+        builder.Entity<HeldAddress>(held =>
+        {
+            held.ToTable("held_addresses");
+            held.HasKey(h => h.Id);
+            held.Property(h => h.Email).HasMaxLength(256);
+            held.Property(h => h.NormalizedEmail).HasMaxLength(256);
+            held.Property(h => h.UndoTokenHash).HasMaxLength(64);
+            held.Property(h => h.Locale).HasMaxLength(35);
+            held.HasOne<ApplicationUser>().WithMany().HasForeignKey(h => h.UserId).IsRequired();
+            // An address is held once.
+            held.HasIndex(h => h.NormalizedEmail).IsUnique();
+            held.HasIndex(h => h.UndoTokenHash);
+        });
+
+        builder.Entity<ProposedAddress>(proposed =>
+        {
+            proposed.ToTable("proposed_addresses");
+            proposed.HasKey(p => p.UserId);
+            proposed.Property(p => p.FromEmail).HasMaxLength(256);
+            proposed.Property(p => p.Email).HasMaxLength(256);
+            proposed.HasOne<ApplicationUser>().WithOne().HasForeignKey<ProposedAddress>(p => p.UserId).IsRequired();
         });
 
         builder.Entity<SignInTicket>(ticket =>

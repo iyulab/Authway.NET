@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224142602_AddSignupRequests";
+    public override string LastMigrationId => "20261227184752_AddChangesOfAddress";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -283,6 +283,58 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("group_members");
             });
 
+        modelBuilder.Entity("Authway.Data.HeldAddress", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("ChangedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset>("HeldUntil")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Locale")
+                    .IsRequired()
+                    .HasMaxLength(35)
+                    .HasColumnType("character varying(35)");
+
+                b.Property<string>("NormalizedEmail")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset?>("TellAfter")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("UndoToken")
+                    .HasColumnType("text");
+
+                b.Property<string>("UndoTokenHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedEmail")
+                    .IsUnique();
+
+                b.HasIndex("UndoTokenHash");
+
+                b.HasIndex("UserId");
+
+                b.ToTable("held_addresses");
+            });
+
         modelBuilder.Entity("Authway.Data.Invitation", b =>
             {
                 b.Property<Guid>("Id")
@@ -353,6 +405,29 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("NormalizedEmail", "Status");
 
                 b.ToTable("invitations");
+            });
+
+        modelBuilder.Entity("Authway.Data.ProposedAddress", b =>
+            {
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("FromEmail")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.HasKey("UserId");
+
+                b.ToTable("proposed_addresses");
             });
 
         modelBuilder.Entity("Authway.Data.ServerKey", b =>
@@ -950,6 +1025,24 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Authway.Data.ApplicationUser", null)
                     .WithMany()
                     .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Authway.Data.HeldAddress", b =>
+            {
+                b.HasOne("Authway.Data.ApplicationUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Authway.Data.ProposedAddress", b =>
+            {
+                b.HasOne("Authway.Data.ApplicationUser", null)
+                    .WithOne()
+                    .HasForeignKey("Authway.Data.ProposedAddress", "UserId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

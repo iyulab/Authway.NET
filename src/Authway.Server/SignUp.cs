@@ -103,6 +103,12 @@ internal static class SignUp
             return;
         }
 
+        // An address an account moved away from lately is nobody's to join with.
+        if (await services.GetRequiredService<Addresses>().HolderAsync(email) is not null)
+        {
+            return;
+        }
+
         var db = services.GetRequiredService<AuthwayDbContext>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         // Anyone can name an address of the company, so what was asked for and made no account is not kept.

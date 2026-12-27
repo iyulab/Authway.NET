@@ -35,6 +35,7 @@ internal static class TenantEndpoints
 
         bool? automation = null;
         var managersEditGroups = false;
+        var emailChange = false;
         IReadOnlyList<string>? domains = null;
         string? mode = null;
         string? scope = null;
@@ -125,6 +126,17 @@ internal static class TenantEndpoints
                     continue;
                 }
 
+                if (setting.Name == InstallationSettings.EmailChange)
+                {
+                    if (setting.Value.ValueKind != JsonValueKind.String || setting.Value.GetString() is not ("" or InstallationSettings.On or InstallationSettings.Off))
+                    {
+                        return Refuse("invalid_request", $"{setting.Name} is one of: {InstallationSettings.Off}, {InstallationSettings.On}.", at);
+                    }
+
+                    emailChange = setting.Value.GetString() == InstallationSettings.On;
+                    continue;
+                }
+
                 if (setting.Name is not (InstallationSettings.AutomationAccounts or InstallationSettings.PeopleManagersEditGroups))
                 {
                     return Refuse("invalid_request", $"This installation does not keep the setting {setting.Name}.", $"settings.{setting.Name}");
@@ -158,6 +170,7 @@ internal static class TenantEndpoints
         {
             await settings.SetAutomationAccountsAsync(on);
             await settings.SetPeopleManagersEditGroupsAsync(managersEditGroups);
+            await settings.SetEmailChangeAsync(emailChange);
             await settings.SetSignupAsync(domains, mode, scope, approval, contact);
         }
 
@@ -188,6 +201,7 @@ internal static class TenantEndpoints
             {
                 [InstallationSettings.AutomationAccounts] = await settings.AutomationAccountsAsync(),
                 [InstallationSettings.PeopleManagersEditGroups] = await settings.PeopleManagersEditGroupsAsync(),
+                [InstallationSettings.EmailChange] = await settings.EmailChangeAsync() ? InstallationSettings.On : InstallationSettings.Off,
                 [SignupPolicy.AllowedDomains] = signup.Domains,
                 [SignupPolicy.SignupMode] = signup.Mode,
                 [SignupPolicy.InviteScope] = signup.Scope,

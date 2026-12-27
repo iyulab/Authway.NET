@@ -180,6 +180,18 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
 
     public Task SetPeopleManagersEditGroupsAsync(bool on) => SetAsync(PeopleManagersEditGroups, on ? "true" : "false");
 
+    /// <summary>People may move their account to another address themselves. Off unless an administrator turned it on.</summary>
+    public const string EmailChange = "email_change";
+
+    public const string On = "on";
+
+    public const string Off = "off";
+
+    public async Task<bool> EmailChangeAsync() =>
+        await db.Settings.AsNoTracking().Where(s => s.Name == EmailChange).Select(s => s.Value).FirstOrDefaultAsync() == "true";
+
+    public Task SetEmailChangeAsync(bool on) => SetAsync(EmailChange, on ? "true" : "false");
+
     /// <summary>The name people see for the installation (the tenant's name), until an administrator gives it one.</summary>
     public const string DefaultName = "Default";
 

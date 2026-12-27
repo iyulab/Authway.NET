@@ -66,7 +66,9 @@ service name is `Authway`. Give the service its settings as machine environment 
 repository's tests.
 
 Outside development, set `Authway:Ui:BaseUrl` to the address people open the sign-in screens at: the links mailed to
-them (an invitation, a verification, a password reset) are made from it, and without it none is mailed.
+them (an invitation, a verification, a password reset, the undo of a changed address) are made from it, and without it
+none is mailed. People change the address of their account only where the server sends mail (`Authway:Mail`) and knows
+this address: the new mailbox is proved by a code, and the old one is told.
 
 ### The server's keys
 

@@ -29,6 +29,7 @@ internal static class AdminEndpoints
         }
 
         Passkeys.PasskeyEndpoints.MapAdmin(admin);
+        EmailChangeEndpoints.MapAdmin(admin);
         TenantEndpoints.Map(admin);
         AuditEndpoints.Map(admin);
     }

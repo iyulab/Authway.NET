@@ -17,6 +17,11 @@ internal static class AuditActions
     public const string UserPasswordReset = "user.password_reset";
     public const string UserPasswordChanged = "user.password_changed";
     public const string UserEmailVerified = "user.email_verified";
+    public const string UserEmailChangeStarted = "user.email_change_started";
+    public const string UserEmailChangeWithdrawn = "user.email_change_withdrawn";
+    public const string UserEmailChanged = "user.email_changed";
+    public const string UserEmailChangeUndone = "user.email_change_undone";
+    public const string UserAddressReleased = "user.address_released";
     public const string UserSuspended = "user.suspended";
     public const string UserSignInTicketIssued = "user.sign_in_ticket_issued";
     public const string UserPasskeyAdded = "user.passkey_added";
@@ -53,6 +58,11 @@ internal static class AuditActions
         (UserPasswordReset, "Password reset with an emailed link"),
         (UserPasswordChanged, "Password changed by the user"),
         (UserEmailVerified, "Email address verified"),
+        (UserEmailChangeStarted, "Change of an account's address begun by its owner or proposed by an administrator"),
+        (UserEmailChangeWithdrawn, "Proposed address withdrawn by an administrator"),
+        (UserEmailChanged, "Address of an account changed"),
+        (UserEmailChangeUndone, "Change of an account's address undone from its old address"),
+        (UserAddressReleased, "Address an account moved away from freed by an administrator"),
         (UserPasskeyAdded, "Passkey registered by its owner"),
         (UserPasskeyRemoved, "Passkey removed by its owner"),
         (UserPasskeyRevoked, "Passkey removed by an administrator"),

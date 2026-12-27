@@ -104,7 +104,7 @@ internal static class UserEndpoints
         var created = await users.CreateAsync(user);
         if (!created.Succeeded)
         {
-            return Refuse("invalid_request", created.Errors.First().Description, "email");
+            return HeldAddressValidator.Refused(created) ? Addresses.HeldRefusal() : Refuse("invalid_request", created.Errors.First().Description, "email");
         }
 
         await audit.RecordAsync(context, AuditActions.UserCreated, "user", user.Id.ToString());

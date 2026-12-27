@@ -41,6 +41,7 @@ internal static class CapabilitiesEndpoint
             ["client_provider_apps"] = false,
             ["ciba"] = false,
             ["administrator_created_accounts"] = true,
+            ["email_change"] = EmailChangeEndpoints.Offered(context),
             ["groups"] = true,
             ["test_accounts"] = testAccounts.Enabled,
         }));

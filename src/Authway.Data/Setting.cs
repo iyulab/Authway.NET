@@ -7,7 +7,7 @@ namespace Authway.Data;
 public class Setting
 {
     /// <summary>
-    /// Not a setting but the row that changes to groups and test accounts hold while they last, so that they take
+    /// Not a setting but the row that changes to groups, test accounts and addresses hold while they last, so that they take
     /// turns. The migrations put it there.
     /// </summary>
     public const string DirectoryLock = "directory_lock";

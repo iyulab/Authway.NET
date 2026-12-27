@@ -65,6 +65,7 @@ builder.Services
         options.ClaimsIdentity.RoleClaimType = Claims.Role;
     })
     .AddEntityFrameworkStores<AuthwayDbContext>()
+    .AddUserValidator<HeldAddressValidator>()
     .AddDefaultTokenProviders();
 
 // The cookie is the session: it answers 401 to a caller that is not signed in rather than
@@ -106,6 +107,9 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AuditTrail>();
 builder.Services.AddHostedService<AuditRetention>();
 builder.Services.AddHostedService<SignupRequestCare>();
+builder.Services.AddHostedService<AddressCare>();
+builder.Services.AddSingleton<PendingEmailChanges>();
+builder.Services.AddScoped<Addresses>();
 SignInLimit.Add(builder.Services);
 builder.Services.AddSingleton<IFlowStore, MemoryFlowStore>();
 builder.Services.AddScoped<Consents>();
@@ -298,6 +302,7 @@ AdminEndpoints.Map(app);
 InvitationPublicEndpoints.Map(app);
 EmailEndpoints.Map(app);
 AccountEndpoints.Map(app);
+EmailChangeEndpoints.Map(app);
 PeopleEndpoints.Map(app);
 Authway.Server.Passkeys.PasskeyEndpoints.Map(app);
 SignOutEverywhere.Map(app);

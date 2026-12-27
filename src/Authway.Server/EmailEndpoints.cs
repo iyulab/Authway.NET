@@ -126,24 +126,42 @@ internal static partial class EmailEndpoints
         await MailLinkToAsync(services, account, purpose, baseUrl, locale, cancellation);
     }
 
-    /// <summary>Mails the account a link; <c>false</c>, and nothing sent, when it has been sent several lately.</summary>
+    /// <summary>
+    /// Mails the account a link; <c>false</c>, and nothing sent, when it has been sent several lately or no longer has the
+    /// address it was found with. The link is made while no address can change: a change that comes after takes it away,
+    /// so none is left that went to a mailbox the account has moved away from.
+    /// </summary>
     internal static async Task<bool> MailLinkToAsync(IServiceProvider services, ApplicationUser account, string purpose, string baseUrl, string locale, CancellationToken cancellation)
     {
         var db = services.GetRequiredService<AuthwayDbContext>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var since = now - MailWindow;
+        var to = account.Email!;
         if (await db.EmailTokens.CountAsync(t => t.UserId == account.Id && t.Purpose == purpose && t.CreatedAt > since, cancellation) >= MailsPerAccount)
         {
             return false;
         }
 
         var (link, token) = NewLink(account.Id, purpose, now);
-        db.EmailTokens.Add(link);
-        await db.SaveChangesAsync(cancellation);
+        var (made, _) = await services.GetRequiredService<Groups>().ChangeAsync<bool>(async () =>
+        {
+            if (!await db.Users.AnyAsync(u => u.Id == account.Id && u.Email == to, cancellation))
+            {
+                return (false, null);
+            }
+
+            db.EmailTokens.Add(link);
+            await db.SaveChangesAsync(cancellation);
+            return (true, null);
+        });
+        if (!made)
+        {
+            return false;
+        }
 
         var (name, path) = purpose == EmailToken.Verification ? ("verification", "verify-email") : ("reset", "reset-password");
         await services.GetRequiredService<IMailSender>().SendAsync(
-            account.Email!,
+            to,
             Messages.Render(name, locale, new Dictionary<string, object?> { ["link"] = $"{baseUrl}/{path}?token={Uri.EscapeDataString(token)}" }),
             cancellation);
         return true;

@@ -38,7 +38,8 @@ internal sealed record GroupsTold(IReadOnlyList<string> Ids, bool TooMany)
 }
 
 /// <summary>
-/// The installation's groups. A change is made whole or not at all, one at a time: the changes hold a row of the
+/// The installation's groups. A change is made whole or not at all, one at a time — with those of test accounts and
+/// addresses, which are made this way too: the changes hold a row of the
 /// database while they last, so that two at once neither pass a limit together nor give two groups one name.
 /// </summary>
 internal sealed class Groups(AuthwayDbContext db, TimeProvider time)

@@ -151,7 +151,9 @@ internal sealed partial class TestAccounts(
     }
 
     private static IResult? NotKept(IdentityResult result) =>
-        result.Succeeded ? null : Refuse("invalid_request", result.Errors.First().Description, "email");
+        result.Succeeded ? null
+        : HeldAddressValidator.Refused(result) ? Problems.Refuse(StatusCodes.Status409Conflict, "user_exists", "Another account had this address until lately.", field: "email")
+        : Refuse("invalid_request", result.Errors.First().Description, "email");
 
     /// <summary>Puts the account in the groups named, making those there are not, and in no other.</summary>
     private async Task<(TestAccountChanges? Changes, IResult? Refusal)> JoinAsync(Guid user, bool created, IReadOnlyList<string> names)

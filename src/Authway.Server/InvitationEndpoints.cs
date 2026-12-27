@@ -130,6 +130,11 @@ internal static partial class InvitationEndpoints
             return Problems.Refuse(StatusCodes.Status409Conflict, "user_already_member", "That address already has an account.", field: "email");
         }
 
+        if (await context.RequestServices.GetRequiredService<Addresses>().HolderAsync(email!) is not null)
+        {
+            return Addresses.HeldRefusal();
+        }
+
         if (!(await context.RequestServices.GetRequiredService<InstallationSettings>().SignupAsync()).AllowsInviting(email!))
         {
             return Refuse("email_domain_not_allowed", "That address is not in a domain this installation allows inviting.", "email");
@@ -192,6 +197,11 @@ internal static partial class InvitationEndpoints
         if (await users.FindByEmailAsync(request.Email) is not null)
         {
             return Problems.Refuse(StatusCodes.Status409Conflict, "user_already_member", "That address already has an account.");
+        }
+
+        if (await context.RequestServices.GetRequiredService<Addresses>().HolderAsync(request.Email) is not null)
+        {
+            return Addresses.HeldRefusal();
         }
 
         if (!(await settings.SignupAsync()).AllowsSignup(request.Email))

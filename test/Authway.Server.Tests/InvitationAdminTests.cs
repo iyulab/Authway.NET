@@ -24,6 +24,9 @@ public abstract partial class ServerTests
     {
         public ConcurrentQueue<(string Recipient, Message Message)> Sent { get; } = new();
 
+        /// <summary>What every recorder got. The servers of the tests share a database, and any of them may send a mail that is due.</summary>
+        public static ConcurrentQueue<(string Recipient, Message Message)> SentByAny { get; } = new();
+
         public bool Fails { get; set; }
 
         public Task SendAsync(string recipient, Message message, CancellationToken cancellationToken = default)
@@ -34,6 +37,7 @@ public abstract partial class ServerTests
             }
 
             Sent.Enqueue((recipient, message));
+            SentByAny.Enqueue((recipient, message));
             return Task.CompletedTask;
         }
     }
