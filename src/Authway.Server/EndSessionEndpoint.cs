@@ -19,8 +19,8 @@ internal static class EndSessionEndpoint
     /// <summary>The route of the sign-out screen; it is handed the flow id.</summary>
     public const string LogoutScreen = "/logout";
 
-    /// <summary>Where the browser goes when the application did not say.</summary>
-    private const string Home = "/";
+    /// <summary>Where the browser goes when the application did not say: the page that tells it signed out.</summary>
+    private const string SignedOut = "/signed-out";
 
     private static readonly FlowHints NoHints = new(null, null, []);
 
@@ -41,7 +41,7 @@ internal static class EndSessionEndpoint
 
     private static string Destination(OpenIddictRequest request) =>
         string.IsNullOrEmpty(request.PostLogoutRedirectUri)
-            ? Home
+            ? SignedOut
             : string.IsNullOrEmpty(request.State)
                 ? request.PostLogoutRedirectUri
                 : QueryHelpers.AddQueryString(request.PostLogoutRedirectUri, Parameters.State, request.State);

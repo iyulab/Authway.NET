@@ -123,7 +123,7 @@ public abstract partial class ServerTests
     }
 
     [Fact]
-    public async Task SigningOut_WithoutSayingWhereTo_GoesHome()
+    public async Task SigningOut_WithoutSayingWhereTo_EndsOnThePageThatSaysSo()
     {
         var browser = server.CreateClient(followRedirects: false);
 
@@ -134,7 +134,7 @@ public abstract partial class ServerTests
 
         var done = await browser.PostAsync(new Uri($"/api/v1/logout-flows/{flow}", UriKind.Relative), null);
         using var next = JsonDocument.Parse(await done.Content.ReadAsStringAsync());
-        Assert.Equal("/", next.RootElement.GetProperty("redirect_to").GetString());
+        Assert.Equal("/signed-out", next.RootElement.GetProperty("redirect_to").GetString());
     }
 
     [Fact]
