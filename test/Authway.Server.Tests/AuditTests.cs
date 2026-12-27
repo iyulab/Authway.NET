@@ -53,10 +53,15 @@ public abstract partial class ServerTests
         var flow = await StartAsync(browser, application, Pkce.New().Challenge);
         await browser.PostAsJsonAsync(new Uri($"/api/v1/login-flows/{flow}/password", UriKind.Relative), new { email = address, password = "not-the-password" });
         await SignInAndGetCodeAsync(server.CreateClient(followRedirects: false), application, address, Pkce.New());
-        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(UserAt(id), new { name = "Pat" })).StatusCode);
+        // However the caller writes the id, the entry is found.
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(UserAt(id.ToUpperInvariant()), new { name = "Pat" })).StatusCode);
+        var group = (await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/groups", UriKind.Relative), new { name = $"Team {Guid.NewGuid():N}" }))).GetProperty("id").GetString()!;
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PutAsync(new Uri($"/api/v1/groups/{group}/members/{id}", UriKind.Relative), null)).StatusCode);
 
         var entries = await AuditEntriesAsync(admin, $"user_id={id}");
-        Assert.Superset(new HashSet<string?> { "user.login", "user.login_failed", "user.updated" }, entries.Select(e => e.GetProperty("action").GetString()).ToHashSet());
+        Assert.Superset(new HashSet<string?> { "user.login", "user.login_failed", "user.updated", "group.member_added" }, entries.Select(e => e.GetProperty("action").GetString()).ToHashSet());
+        Assert.Contains(id, Assert.Single(entries, e => e.GetProperty("resource_type").GetString() == "group").GetProperty("details").GetString());
+        entries = [.. entries.Where(e => e.GetProperty("resource_type").GetString() == "user")];
         Assert.All(entries, e => Assert.Contains(id, new[] { e.GetProperty("actor_id").GetString(), e.GetProperty("resource_id").GetString() }));
         Assert.All(entries, e => Assert.Equal(address, e.GetProperty("resource_email").GetString()));
 

@@ -172,7 +172,7 @@ internal static class UserEndpoints
         }
 
         var (ticket, expiresAt) = await tickets.IssueAsync(user.Id, clientId);
-        await audit.RecordAsync(context, AuditActions.UserSignInTicketIssued, "user", id);
+        await audit.RecordAsync(context, AuditActions.UserSignInTicketIssued, "user", user!.Id.ToString());
         context.Response.Headers.CacheControl = "no-store";
         return Results.Json(
             new Dictionary<string, object>
@@ -322,21 +322,26 @@ internal static class UserEndpoints
 
         if (user.Suspended && !wasSuspended)
         {
-            // The sessions the person had are over, and what they were given stops working with them.
-            await people.EndSessionsAsync(user);
-            await audit.RecordAsync(context, AuditActions.UserSuspended, "user", id, severity: AuditTrail.Warning);
+            await audit.RecordAsync(context, AuditActions.UserSuspended, "user", user!.Id.ToString(), severity: AuditTrail.Warning);
         }
         else if (!user.Suspended && wasSuspended)
         {
-            await audit.RecordAsync(context, AuditActions.UserReactivated, "user", id);
+            await audit.RecordAsync(context, AuditActions.UserReactivated, "user", user!.Id.ToString());
+        }
+
+        if (user.Suspended && active.ValueKind == System.Text.Json.JsonValueKind.False)
+        {
+            // The sessions the person had are over, and what they were given stops working with them. Suspending again does it
+            // again: the first call may have failed here, with the account suspended already.
+            await people.EndSessionsAsync(user);
         }
 
         if (user.PeopleManager != wasManager)
         {
-            await audit.RecordAsync(context, user.PeopleManager ? AuditActions.UserPeopleManagerNamed : AuditActions.UserPeopleManagerRemoved, "user", id);
+            await audit.RecordAsync(context, user.PeopleManager ? AuditActions.UserPeopleManagerNamed : AuditActions.UserPeopleManagerRemoved, "user", user!.Id.ToString());
         }
 
-        await audit.RecordAsync(context, AuditActions.UserUpdated, "user", id);
+        await audit.RecordAsync(context, AuditActions.UserUpdated, "user", user!.Id.ToString());
         return Results.Json(new { message = "User updated.", user = ToJson(user) });
     }
 
@@ -359,7 +364,7 @@ internal static class UserEndpoints
             return Problems.Refuse(StatusCodes.Status500InternalServerError, "internal_server_error", "The user could not be deleted.");
         }
 
-        await audit.RecordAsync(context, AuditActions.UserDeleted, "user", id, severity: AuditTrail.Warning);
+        await audit.RecordAsync(context, AuditActions.UserDeleted, "user", user!.Id.ToString(), severity: AuditTrail.Warning);
         return Results.Json(new { message = "User deleted." });
     }
 

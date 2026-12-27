@@ -63,7 +63,8 @@ internal static class AuditEndpoints
             }
 
             var about = userId.ToString();
-            entries = entries.Where(e => e.ActorId == userId || (e.ResourceType == "user" && e.ResourceId == about));
+            var named = $"\"user_id\":\"{about}\""; // as the details are written: another resource that was changed for the account
+            entries = entries.Where(e => e.ActorId == userId || (e.ResourceType == "user" && e.ResourceId == about) || e.Details.Contains(named));
         }
 
         if (query["action"].ToString() is { Length: > 0 } action)
