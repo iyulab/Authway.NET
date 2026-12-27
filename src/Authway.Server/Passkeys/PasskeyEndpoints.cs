@@ -292,7 +292,7 @@ internal static partial class PasskeyEndpoints
     /// </summary>
     private static async Task<IResult> RemoveForAccountAsync(
         string id, string passkey, HttpContext context, UserManager<ApplicationUser> users, AuthwayDbContext db,
-        IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, AuditTrail audit)
+        People people, AuditTrail audit)
     {
         var (user, refusal) = await NamedAccountAsync(context, users, id);
         if (user is null)
@@ -306,16 +306,13 @@ internal static partial class PasskeyEndpoints
             return Problems.Refuse(StatusCodes.Status404NotFound, "not_found", "Passkey not found.");
         }
 
-        var subject = user.Id.ToString();
-        await users.UpdateSecurityStampAsync(user);
-        await tokens.RevokeBySubjectAsync(subject);
-        await authorizations.RevokeBySubjectAsync(subject);
+        await people.EndSessionsAsync(user);
         if (!(await users.RemovePasskeyAsync(user, row.CredentialId)).Succeeded)
         {
             return Problems.Refuse(StatusCodes.Status409Conflict, "conflict", "The account changed meanwhile. Try again.");
         }
 
-        await audit.RecordAsync(context, AuditActions.UserPasskeyRevoked, "user", subject,
+        await audit.RecordAsync(context, AuditActions.UserPasskeyRevoked, "user", user.Id.ToString(),
             details: new Dictionary<string, object?> { ["passkey_id"] = passkeyId.ToString() });
         return Results.NoContent();
     }

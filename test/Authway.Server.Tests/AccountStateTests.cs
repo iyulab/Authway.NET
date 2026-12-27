@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Web;
 using Authway.Data;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 
@@ -127,6 +128,58 @@ public abstract partial class ServerTests
         Assert.Equal(1, (await BodyOfAsync(await admin.GetAsync(AuditAt($"logs?action=user.reactivated&resource_id={id}")))).GetProperty("logs").GetArrayLength());
         Assert.False(string.IsNullOrEmpty(await SignInAndGetCodeAsync(server.CreateClient(followRedirects: false), application, address, Pkce.New())));
         await AssertRefusedAsync(await admin.PutAsJsonAsync(UserAt(id), new { active = "no" }), HttpStatusCode.BadRequest, "invalid_request", "active");
+    }
+
+    [Fact]
+    public async Task EndingAnAccountsSessions_EndsWhatWasGiven_AndLetsItSignInAgain()
+    {
+        var admin = AdminClient(AdminKey);
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var pkce = Pkce.New();
+        var browser = server.CreateClient(followRedirects: false);
+        var tokens = (await ExchangeAsync(application, await SignInAndGetCodeAsync(browser, application, address, pkce), pkce.Verifier)).Body;
+        var id = await PersonIdAsync(address);
+        Uri SessionsOf(string account) => new($"/api/v1/users/{account}/sessions", UriKind.Relative);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync(SessionsOf(id))).StatusCode);
+
+        Assert.Equal("invalid_grant", (await RefreshAsync(application, tokens.GetProperty("refresh_token").GetString()!)).Body.GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await UserinfoAsync(tokens.GetProperty("access_token").GetString()!)).StatusCode);
+        Assert.Equal(1, (await BodyOfAsync(await admin.GetAsync(AuditAt($"logs?action=user.sessions_ended&resource_id={id}")))).GetProperty("logs").GetArrayLength());
+
+        // Nothing else about the account changed, and one without a session is no error.
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync(SessionsOf(id))).StatusCode);
+        Assert.False(string.IsNullOrEmpty(await SignInAndGetCodeAsync(server.CreateClient(followRedirects: false), application, address, Pkce.New())));
+
+        await AssertRefusedAsync(await admin.DeleteAsync(SessionsOf(Guid.NewGuid().ToString())), HttpStatusCode.NotFound, "not_found");
+        await AssertRefusedAsync(await admin.DeleteAsync(SessionsOf("nobody")), HttpStatusCode.NotFound, "not_found");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await AdminClient("not-the-key").DeleteAsync(SessionsOf(id))).StatusCode);
+    }
+
+    [Fact]
+    public async Task EndingAnAccountsSessions_WhileTheAccountChanges_EndsThem_AndKeepsTheChange()
+    {
+        var (_, address) = await RegisterApplicationAndPersonAsync();
+        var id = Guid.Parse(await PersonIdAsync(address));
+        var before = await WithDatabaseAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == id));
+
+        // The request reads the account, and finds it changed when it writes.
+        var answer = await WithDatabaseAsync(async db =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var same = await db.Users.SingleAsync(u => u.Id == id);
+            (same.DisplayName, same.ConcurrencyStamp) = ("Renamed meanwhile", Guid.NewGuid().ToString());
+            await db.SaveChangesAsync();
+            var ending = AdminClient(AdminKey).DeleteAsync(new Uri($"/api/v1/users/{id}/sessions", UriKind.Relative));
+            await Task.Delay(1500);
+            await transaction.CommitAsync();
+            return await ending;
+        });
+
+        Assert.Equal(HttpStatusCode.NoContent, answer.StatusCode);
+        var kept = await WithDatabaseAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == id));
+        Assert.NotEqual(before.SecurityStamp, kept.SecurityStamp);
+        Assert.Equal("Renamed meanwhile", kept.DisplayName);
     }
 
     [Fact]

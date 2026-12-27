@@ -29,6 +29,7 @@ internal static class UserEndpoints
         admin.MapGet("/users/{id}", GetAsync);
         admin.MapPut("/users/{id}", UpdateAsync);
         admin.MapDelete("/users/{id}", DeleteAsync);
+        admin.MapDelete("/users/{id}/sessions", EndSessionsAsync);
     }
 
     private static async Task<IResult> ListAsync(HttpContext context, UserManager<ApplicationUser> users)
@@ -360,6 +361,19 @@ internal static class UserEndpoints
 
         await audit.RecordAsync(context, AuditActions.UserDeleted, "user", id, severity: AuditTrail.Warning);
         return Results.Json(new { message = "User deleted." });
+    }
+
+    /// <summary>Ends every session of an account, whose ways in stay as they are: it may sign in again at once.</summary>
+    private static async Task<IResult> EndSessionsAsync(string id, HttpContext context, UserManager<ApplicationUser> users, People people, AuditTrail audit)
+    {
+        if (!Guid.TryParse(id, out _) || await users.FindByIdAsync(id) is not { } user)
+        {
+            return Problems.Refuse(StatusCodes.Status404NotFound, "not_found", "There is no such user.");
+        }
+
+        await people.EndSessionsAsync(user);
+        await audit.RecordAsync(context, AuditActions.UserSessionsEnded, "user", user.Id.ToString(), severity: AuditTrail.Warning);
+        return Results.NoContent();
     }
 
     private static async Task<(ApplicationUser? User, IResult? Refusal)> FindAsync(UserManager<ApplicationUser> users, string id)

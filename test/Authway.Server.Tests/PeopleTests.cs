@@ -119,6 +119,7 @@ public abstract partial class ServerTests
 
             await AssertRefusedAsync(await AsAsync(token, HttpMethod.Put, PeopleAt($"/{program}"), new { active = false }), HttpStatusCode.NotFound, "not_found");
             await AssertRefusedAsync(await AsAsync(token, HttpMethod.Delete, PeopleAt($"/{program}")), HttpStatusCode.NotFound, "not_found");
+            await AssertRefusedAsync(await AsAsync(token, HttpMethod.Delete, PeopleAt($"/{program}/sessions")), HttpStatusCode.NotFound, "not_found");
             await AssertRefusedAsync(
                 await AdminClient(AdminKey).PutAsJsonAsync(new Uri($"/api/v1/users/{program}", UriKind.Relative), new { people_manager = true }),
                 HttpStatusCode.Conflict, "cannot_manage_people", "people_manager");

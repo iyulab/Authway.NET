@@ -1,6 +1,5 @@
 using Authway.Data;
 using Microsoft.AspNetCore.Identity;
-using OpenIddict.Abstractions;
 
 namespace Authway.Server;
 
@@ -17,8 +16,7 @@ internal static class SignOutEverywhere
     private static async Task<IResult> HandleAsync(
         HttpContext context,
         UserManager<ApplicationUser> users,
-        IOpenIddictTokenManager tokens,
-        IOpenIddictAuthorizationManager authorizations,
+        People people,
         AuditTrail audit)
     {
         var (user, _) = await UserToken.AuthenticateAsync(context, users);
@@ -27,11 +25,8 @@ internal static class SignOutEverywhere
             return UserToken.Unauthorized();
         }
 
-        var subject = user.Id.ToString();
-        await users.UpdateSecurityStampAsync(user);
-        await tokens.RevokeBySubjectAsync(subject);
-        await authorizations.RevokeBySubjectAsync(subject);
-        await audit.RecordAsync(context, AuditActions.UserLogout, "user", subject, actorId: user.Id, actorEmail: user.Email,
+        await people.EndSessionsAsync(user);
+        await audit.RecordAsync(context, AuditActions.UserLogout, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email,
             details: new Dictionary<string, object?> { ["scope"] = "everywhere" });
         return Results.Json(new { success = true, message = "Signed out everywhere." });
     }

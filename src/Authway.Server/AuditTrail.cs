@@ -23,6 +23,7 @@ internal static class AuditActions
     public const string UserEmailChangeUndone = "user.email_change_undone";
     public const string UserAddressReleased = "user.address_released";
     public const string UserSuspended = "user.suspended";
+    public const string UserSessionsEnded = "user.sessions_ended";
     public const string UserSignInTicketIssued = "user.sign_in_ticket_issued";
     public const string UserPasskeyAdded = "user.passkey_added";
     public const string UserPasskeyRemoved = "user.passkey_removed";
@@ -66,6 +67,7 @@ internal static class AuditActions
         (UserPasskeyAdded, "Passkey registered by its owner"),
         (UserPasskeyRemoved, "Passkey removed by its owner"),
         (UserPasskeyRevoked, "Passkey removed by an administrator"),
+        (UserSessionsEnded, "Every session of a user ended by an administrator"),
         (UserSuspended, "User account suspended by an administrator"),
         (UserReactivated, "User account suspension lifted by an administrator"),
         (UserPeopleManagerNamed, "User named a people manager"),

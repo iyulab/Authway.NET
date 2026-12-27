@@ -28,6 +28,8 @@ internal sealed class People(
     IOpenIddictAuthorizationManager authorizations,
     SignInTickets tickets)
 {
+    private const int MostTries = 5;
+
     /// <summary>The accounts of people: those programs operate are an administrator's.</summary>
     public IQueryable<ApplicationUser> Accounts => db.Users.Where(u => u.AccountKind == AccountKinds.Person);
 
@@ -79,10 +81,26 @@ internal sealed class People(
         return await users.DeleteAsync(user);
     }
 
-    /// <summary>The sessions the person had are over, and what they were given stops working with them.</summary>
+    /// <summary>
+    /// The sessions the person had are over, and what they were given stops working with them. What the caller changed
+    /// about the account is saved before: a change made elsewhere meanwhile has it read again.
+    /// </summary>
     public async Task EndSessionsAsync(ApplicationUser user)
     {
-        await users.UpdateSecurityStampAsync(user);
+        for (var tries = 1; !(await users.UpdateSecurityStampAsync(user)).Succeeded; tries++)
+        {
+            await db.Entry(user).ReloadAsync();
+            if (db.Entry(user).State == EntityState.Detached)
+            {
+                break; // Gone, and its sessions with it.
+            }
+
+            if (tries == MostTries)
+            {
+                throw new InvalidOperationException("The account's sessions could not be ended: it keeps changing.");
+            }
+        }
+
         var subject = user.Id.ToString();
         await tokens.RevokeBySubjectAsync(subject);
         await authorizations.RevokeBySubjectAsync(subject);

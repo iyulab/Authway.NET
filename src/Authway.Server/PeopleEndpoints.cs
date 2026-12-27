@@ -47,6 +47,7 @@ internal static class PeopleEndpoints
         people.MapPut("/{id}", UpdateAsync);
         people.MapDelete("/{id}", DeleteAsync);
         people.MapPost("/{id}/password-reset", SendPasswordResetAsync);
+        people.MapDelete("/{id}/sessions", EndSessionsAsync);
     }
 
     /// <summary>The people manager the call is made by; none when an administrator makes it.</summary>
@@ -259,6 +260,19 @@ internal static class PeopleEndpoints
         return Results.Json(new { message = "Deleted" });
     }
 
+    /// <summary>Ends every session of a person, who may sign in again at once.</summary>
+    private static async Task<IResult> EndSessionsAsync(string id, HttpContext context, People people, AuditTrail audit)
+    {
+        if (!Guid.TryParse(id, out var key) || await people.FindAsync(key) is not { } user)
+        {
+            return NotFound();
+        }
+
+        await people.EndSessionsAsync(user);
+        await RecordAsync(audit, context, AuditActions.UserSessionsEnded, key);
+        return Results.NoContent();
+    }
+
     /// <summary>Mails the person a link to choose a password; the manager never sees it.</summary>
     private static async Task<IResult> SendPasswordResetAsync(string id, HttpContext context, People people, IMailSender mail, IConfiguration configuration, IHostEnvironment environment)
     {
@@ -286,7 +300,7 @@ internal static class PeopleEndpoints
     private static Task RecordAsync(AuditTrail audit, HttpContext context, string action, Guid person)
     {
         var me = ManagerOf(context)!;
-        var severity = action is AuditActions.UserSuspended or AuditActions.UserDeleted ? AuditTrail.Warning : AuditTrail.Info;
+        var severity = action is AuditActions.UserSuspended or AuditActions.UserSessionsEnded or AuditActions.UserDeleted ? AuditTrail.Warning : AuditTrail.Info;
         return audit.RecordAsync(context, action, "user", person.ToString(), severity: severity, actorId: me.Id, actorEmail: me.Email);
     }
 
