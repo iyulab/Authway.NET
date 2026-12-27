@@ -397,6 +397,7 @@ public abstract partial class ServerTests
     [InlineData("""{"invite_scope":"none"}""", "settings.invite_scope")]
     [InlineData("""{"signup_approval":"sometimes"}""", "settings.signup_approval")]
     [InlineData("""{"signup_mode":7}""", "settings.signup_mode")]
+    [InlineData("""{"signup_contact":"two\nlines"}""", "settings.signup_contact")]
     [InlineData("""{"allowed_domains":["not a domain"]}""", "settings.allowed_domains")]
     [InlineData("""{"allowed_domains":"example.test"}""", "settings.allowed_domains")]
     [InlineData("""{"signup_mode":"domains"}""", "settings.allowed_domains")]

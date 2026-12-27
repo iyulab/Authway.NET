@@ -203,12 +203,12 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
     public async Task<SignupPolicy> SignupAsync(bool configuredOnly = false)
     {
         var stored = await db.Settings.AsNoTracking()
-            .Where(s => !configuredOnly && (s.Name == SignupPolicy.AllowedDomains || s.Name == SignupPolicy.SignupMode || s.Name == SignupPolicy.InviteScope || s.Name == SignupPolicy.SignupApproval))
+            .Where(s => !configuredOnly && (s.Name == SignupPolicy.AllowedDomains || s.Name == SignupPolicy.SignupMode || s.Name == SignupPolicy.InviteScope || s.Name == SignupPolicy.SignupApproval || s.Name == SignupPolicy.SignupContact))
             .ToDictionaryAsync(s => s.Name, s => s.Value);
         IReadOnlyList<string> domains = stored.TryGetValue(SignupPolicy.AllowedDomains, out var named)
             ? System.Text.Json.JsonSerializer.Deserialize<string[]>(named) ?? []
             : (configuration["Authway:Signup:Domains"] ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        return new SignupPolicy(domains, stored.GetValueOrDefault(SignupPolicy.SignupMode), stored.GetValueOrDefault(SignupPolicy.InviteScope), stored.GetValueOrDefault(SignupPolicy.SignupApproval));
+        return new SignupPolicy(domains, stored.GetValueOrDefault(SignupPolicy.SignupMode), stored.GetValueOrDefault(SignupPolicy.InviteScope), stored.GetValueOrDefault(SignupPolicy.SignupApproval), stored.GetValueOrDefault(SignupPolicy.SignupContact));
     }
 
     /// <summary>
@@ -216,7 +216,7 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
     /// default is not kept either: a console saves every setting it shows, and one nobody meant to change must not stand in
     /// the way of the installation naming its domains later.
     /// </summary>
-    public async Task SetSignupAsync(IReadOnlyList<string>? domains, string? mode, string? scope, string? approval)
+    public async Task SetSignupAsync(IReadOnlyList<string>? domains, string? mode, string? scope, string? approval, string? contact)
     {
         var configured = await SignupAsync(configuredOnly: true);
         if (domains is not null && domains.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(configured.Domains))
@@ -235,6 +235,7 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
             (SignupPolicy.SignupMode, mode),
             (SignupPolicy.InviteScope, scope),
             (SignupPolicy.SignupApproval, approval),
+            (SignupPolicy.SignupContact, contact),
         })
         {
             if (value is not null)

@@ -7,13 +7,15 @@ namespace Authway.Server;
 /// administrator invites. The contract's tenant settings of the same names; opening the installation to anyone
 /// (<c>open</c>) is not offered here.
 /// </summary>
-internal sealed partial record SignupPolicy(IReadOnlyList<string> Domains, string? ModeSet, string? ScopeSet, string? ApprovalSet = null)
+internal sealed partial record SignupPolicy(IReadOnlyList<string> Domains, string? ModeSet, string? ScopeSet, string? ApprovalSet = null, string? ContactSet = null)
 {
     public const string AllowedDomains = "allowed_domains";
     public const string SignupMode = "signup_mode";
     public const string InviteScope = "invite_scope";
 
     public const string SignupApproval = "signup_approval";
+    public const string SignupContact = "signup_contact";
+    public const int ContactMaxLength = 200;
 
     /// <summary>No one makes an account without an invitation.</summary>
     public const string Closed = "closed";
@@ -36,6 +38,9 @@ internal sealed partial record SignupPolicy(IReadOnlyList<string> Domains, strin
     public string Scope => ScopeSet == OfDomains ? OfDomains : Any;
 
     public string Approval => ApprovalSet == ByAdmin ? ByAdmin : Auto;
+
+    /// <summary>Whom someone without an invitation asks for one: nobody where people sign up by themselves.</summary>
+    public string? Contact => Mode == Closed && !string.IsNullOrWhiteSpace(ContactSet) ? ContactSet.Trim() : null;
 
     public bool AllowsSignup(string email) => Mode == OfDomains && InDomains(email);
 

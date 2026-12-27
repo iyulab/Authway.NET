@@ -77,9 +77,18 @@ internal static partial class EmailEndpoints
         // address does (see the contract's MailRequested): that is what lets the screen tell someone who gets no
         // mail that the service is for invited people.
         var message = purpose == EmailToken.Verification ? VerificationRequested : PasswordResetRequested;
-        return string.IsNullOrEmpty(clientId)
-            ? Results.Json(new { message })
-            : Results.Json(new { message, signup_mode = (await SignUp.OfferedAsync(context)).Mode });
+        var answer = new Dictionary<string, string> { ["message"] = message };
+        if (!string.IsNullOrEmpty(clientId))
+        {
+            var signup = await SignUp.OfferedAsync(context);
+            answer["signup_mode"] = signup.Mode;
+            if (signup.Contact is { } contact)
+            {
+                answer["signup_contact"] = contact;
+            }
+        }
+
+        return Results.Json(answer);
     }
 
     /// <summary>

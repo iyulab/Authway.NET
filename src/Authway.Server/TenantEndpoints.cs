@@ -39,6 +39,7 @@ internal static class TenantEndpoints
         string? mode = null;
         string? scope = null;
         string? approval = null;
+        string? contact = null;
         string? name = null;
         foreach (var field in body!.Value.EnumerateObject())
         {
@@ -112,6 +113,18 @@ internal static class TenantEndpoints
                     continue;
                 }
 
+                if (setting.Name == SignupPolicy.SignupContact)
+                {
+                    var text = setting.Value.ValueKind == JsonValueKind.String ? setting.Value.GetString()! : null;
+                    if (text is null || text.EnumerateRunes().Count() > SignupPolicy.ContactMaxLength || text.Any(char.IsControl))
+                    {
+                        return Refuse("invalid_request", $"{setting.Name} is one line of text of up to {SignupPolicy.ContactMaxLength} characters.", at);
+                    }
+
+                    contact = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+                    continue;
+                }
+
                 if (setting.Name is not (InstallationSettings.AutomationAccounts or InstallationSettings.PeopleManagersEditGroups))
                 {
                     return Refuse("invalid_request", $"This installation does not keep the setting {setting.Name}.", $"settings.{setting.Name}");
@@ -145,7 +158,7 @@ internal static class TenantEndpoints
         {
             await settings.SetAutomationAccountsAsync(on);
             await settings.SetPeopleManagersEditGroupsAsync(managersEditGroups);
-            await settings.SetSignupAsync(domains, mode, scope, approval);
+            await settings.SetSignupAsync(domains, mode, scope, approval, contact);
         }
 
         await audit.RecordAsync(context, AuditActions.TenantUpdated, "tenant", AdminEndpoints.DefaultTenantId.ToString());
@@ -179,6 +192,7 @@ internal static class TenantEndpoints
                 [SignupPolicy.SignupMode] = signup.Mode,
                 [SignupPolicy.InviteScope] = signup.Scope,
                 [SignupPolicy.SignupApproval] = signup.Approval,
+                [SignupPolicy.SignupContact] = signup.ContactSet ?? string.Empty,
             },
         };
     }
