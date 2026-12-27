@@ -137,6 +137,32 @@ public abstract partial class ServerTests
         Assert.Equal("/", next.RootElement.GetProperty("redirect_to").GetString());
     }
 
+    [Fact]
+    public async Task SigningOut_ThatNoApplicationAskedFor_EndsNothingUntilThePersonSaysSo()
+    {
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var browser = server.CreateClient(followRedirects: false);
+        await SignInAndGetCodeAsync(browser, application, address, Pkce.New());
+
+        var leaving = await browser.GetAsync(new Uri("/connect/logout", UriKind.Relative));
+        var location = leaving.Headers.Location!.OriginalString;
+        var step = new Uri($"/api/v1/logout-flows/{HttpUtility.ParseQueryString(location[(location.IndexOf('?') + 1)..])["flow"]}", UriKind.Relative);
+
+        foreach (var unsaid in new HttpContent?[] { null, JsonContent.Create(new { confirmed = false }) })
+        {
+            using var asked = JsonDocument.Parse(await (await browser.PostAsync(step, unsaid)).Content.ReadAsStringAsync());
+            Assert.Equal("confirm", asked.RootElement.GetProperty("next").GetString());
+        }
+
+        var still = await browser.GetAsync(new Uri(AuthorizeUrl(application, Pkce.New().Challenge), UriKind.Relative));
+        Assert.StartsWith(Callback, still.Headers.Location!.OriginalString);
+
+        using var done = JsonDocument.Parse(await (await browser.PostAsJsonAsync(step, new { confirmed = true })).Content.ReadAsStringAsync());
+        Assert.Equal("redirect", done.RootElement.GetProperty("next").GetString());
+        var again = await browser.GetAsync(new Uri(AuthorizeUrl(application, Pkce.New().Challenge), UriKind.Relative));
+        Assert.StartsWith("/login?flow=", again.Headers.Location!.OriginalString);
+    }
+
     private async Task<HttpResponseMessage> UserInfoAsync(string accessToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/connect/userinfo", UriKind.Relative));

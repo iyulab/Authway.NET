@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Authway.Data;
 using Authway.Server.Flows;
 using Microsoft.AspNetCore.Authentication;
@@ -11,6 +12,8 @@ namespace Authway.Server;
 /// Signing out, as the sign-out screen asks for it (the contract's
 /// <c>logout-flows</c>): the person's session ends and what they were given in
 /// it stops working, then the browser goes on to where the application asked.
+/// A sign-out no application asked for with the person's ID token is confirmed
+/// first: any page can send a browser to one.
 /// </summary>
 internal static class LogoutFlowEndpoints
 {
@@ -43,6 +46,11 @@ internal static class LogoutFlowEndpoints
             return Results.Json(new { next = "redirect", redirect_to = open.ContinueTo }, LoginFlowJson.Options);
         }
 
+        if (open.Subject is null && subject is not null && !await ConfirmedAsync(context.Request))
+        {
+            return Results.Json(new { next = "confirm" }, LoginFlowJson.Options);
+        }
+
         await signIn.SignOutAsync();
         if (subject is not null)
         {
@@ -55,5 +63,26 @@ internal static class LogoutFlowEndpoints
 
         store.Complete(flow);
         return Results.Json(new { next = "redirect", redirect_to = open.ContinueTo }, LoginFlowJson.Options);
+    }
+
+    /// <summary>Whether the screen says the person was asked. Anything it does not say clearly is a no.</summary>
+    private static async Task<bool> ConfirmedAsync(HttpRequest request)
+    {
+        if (!request.HasJsonContentType())
+        {
+            return false;
+        }
+
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(request.Body, cancellationToken: request.HttpContext.RequestAborted);
+            return body.RootElement.ValueKind == JsonValueKind.Object
+                && body.RootElement.TryGetProperty("confirmed", out var confirmed)
+                && confirmed.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }
