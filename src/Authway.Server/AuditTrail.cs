@@ -36,6 +36,14 @@ internal static class AuditActions
     public const string GroupDeleted = "group.deleted";
     public const string GroupMemberAdded = "group.member_added";
     public const string GroupMemberRemoved = "group.member_removed";
+    public const string ApplicationCreated = "application.created";
+    public const string ApplicationUpdated = "application.updated";
+    public const string ApplicationDeleted = "application.deleted";
+    public const string ApplicationRolesDeclared = "application.roles_declared";
+    public const string ApplicationClientAdded = "application.client_added";
+    public const string ApplicationClientRemoved = "application.client_removed";
+    public const string RoleAssigned = "role.assigned";
+    public const string RoleUnassigned = "role.unassigned";
     public const string InvitationCreated = "invitation.created";
     public const string InvitationResent = "invitation.resent";
     public const string InvitationRevoked = "invitation.revoked";
@@ -78,6 +86,14 @@ internal static class AuditActions
         (GroupDeleted, "Group deleted"),
         (GroupMemberAdded, "User added to a group"),
         (GroupMemberRemoved, "User removed from a group"),
+        (ApplicationCreated, "Application created"),
+        (ApplicationUpdated, "Application renamed, described or given other resource servers"),
+        (ApplicationDeleted, "Application deleted, with its roles and who had them"),
+        (ApplicationRolesDeclared, "Roles of an application declared"),
+        (ApplicationClientAdded, "Client added to an application"),
+        (ApplicationClientRemoved, "Client removed from an application"),
+        (RoleAssigned, "Role given to a user or a group"),
+        (RoleUnassigned, "Role taken from a user or a group"),
         (InvitationCreated, "Invitation sent"),
         (InvitationResent, "Invitation sent again"),
         (InvitationRevoked, "Invitation revoked"),

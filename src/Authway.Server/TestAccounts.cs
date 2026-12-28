@@ -176,7 +176,7 @@ internal sealed partial class TestAccounts(
             }
 
             leaving.Remove(group!.Id);
-            if ((await groups.SetMemberAsync(group.Id, user, true)).Value)
+            if ((await groups.SetMemberAsync(group.Id, user, true, mayGiveRoles: true)).Value)
             {
                 joined.Add(group.Id);
             }
@@ -184,7 +184,7 @@ internal sealed partial class TestAccounts(
 
         foreach (var id in leaving)
         {
-            await groups.SetMemberAsync(id, user, false);
+            await groups.SetMemberAsync(id, user, false, mayGiveRoles: true);
         }
 
         return (new(created, made, joined, [.. leaving]), null);

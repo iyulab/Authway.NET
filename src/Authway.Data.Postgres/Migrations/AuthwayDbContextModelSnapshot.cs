@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227184752_AddChangesOfAddress";
+    public override string LastMigrationId => "20261228125746_AddApplicationRoles";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -27,6 +27,103 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+        modelBuilder.Entity("Authway.Data.Application", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("applications");
+            });
+
+        modelBuilder.Entity("Authway.Data.ApplicationAudience", b =>
+            {
+                b.Property<string>("Audience")
+                    .HasMaxLength(500)
+                    .HasColumnType("character varying(500)");
+
+                b.Property<Guid>("ApplicationId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Audience");
+
+                b.HasIndex("ApplicationId");
+
+                b.ToTable("application_audiences");
+            });
+
+        modelBuilder.Entity("Authway.Data.ApplicationClient", b =>
+            {
+                b.Property<Guid>("ClientId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("ApplicationId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("ClientId");
+
+                b.HasIndex("ApplicationId");
+
+                b.ToTable("application_clients");
+            });
+
+        modelBuilder.Entity("Authway.Data.ApplicationRole", b =>
+            {
+                b.Property<Guid>("ApplicationId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("Permissions")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<int>("Position")
+                    .HasColumnType("integer");
+
+                b.HasKey("ApplicationId", "Key");
+
+                b.ToTable("application_roles");
+            });
 
         modelBuilder.Entity("Authway.Data.ApplicationUser", b =>
             {
@@ -428,6 +525,45 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("UserId");
 
                 b.ToTable("proposed_addresses");
+            });
+
+        modelBuilder.Entity("Authway.Data.RoleAssignment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("ApplicationId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("AssignedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid?>("GroupId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("RoleKey")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<Guid?>("UserId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ApplicationId", "RoleKey");
+
+                b.HasIndex("GroupId", "ApplicationId", "RoleKey")
+                    .IsUnique();
+
+                b.HasIndex("UserId", "ApplicationId", "RoleKey")
+                    .IsUnique();
+
+                b.ToTable("role_assignments", t =>
+                    {
+                        t.HasCheckConstraint("CK_role_assignments_one_holder", "(\"UserId\" IS NOT NULL AND \"GroupId\" IS NULL) OR (\"UserId\" IS NULL AND \"GroupId\" IS NOT NULL)");
+                    });
             });
 
         modelBuilder.Entity("Authway.Data.ServerKey", b =>
@@ -1014,6 +1150,39 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("OpenIddictTokens");
             });
 
+        modelBuilder.Entity("Authway.Data.ApplicationAudience", b =>
+            {
+                b.HasOne("Authway.Data.Application", null)
+                    .WithMany()
+                    .HasForeignKey("ApplicationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Authway.Data.ApplicationClient", b =>
+            {
+                b.HasOne("Authway.Data.Application", null)
+                    .WithMany()
+                    .HasForeignKey("ApplicationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("OpenIddict.EntityFrameworkCore.Models.OpenIddictEntityFrameworkCoreApplication<System.Guid>", null)
+                    .WithOne()
+                    .HasForeignKey("Authway.Data.ApplicationClient", "ClientId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Authway.Data.ApplicationRole", b =>
+            {
+                b.HasOne("Authway.Data.Application", null)
+                    .WithMany()
+                    .HasForeignKey("ApplicationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Authway.Data.GroupMember", b =>
             {
                 b.HasOne("Authway.Data.Group", null)
@@ -1044,6 +1213,31 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                     .WithOne()
                     .HasForeignKey("Authway.Data.ProposedAddress", "UserId")
                     .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Authway.Data.RoleAssignment", b =>
+            {
+                b.HasOne("Authway.Data.Application", null)
+                    .WithMany()
+                    .HasForeignKey("ApplicationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Authway.Data.Group", null)
+                    .WithMany()
+                    .HasForeignKey("GroupId")
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                b.HasOne("Authway.Data.ApplicationUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                b.HasOne("Authway.Data.ApplicationRole", null)
+                    .WithMany()
+                    .HasForeignKey("ApplicationId", "RoleKey")
+                    .OnDelete(DeleteBehavior.NoAction)
                     .IsRequired();
             });
 

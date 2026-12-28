@@ -2,6 +2,9 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using OpenIddict.EntityFrameworkCore.Models;
 
 namespace Authway.Data;
 
@@ -50,6 +53,21 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
 
     /// <summary>Who is in which group.</summary>
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
+
+    /// <summary>The applications the installation keeps the roles of.</summary>
+    public DbSet<Application> Applications => Set<Application>();
+
+    /// <summary>Which application a client is of.</summary>
+    public DbSet<ApplicationClient> ApplicationClients => Set<ApplicationClient>();
+
+    /// <summary>Which application a resource server is of.</summary>
+    public DbSet<ApplicationAudience> ApplicationAudiences => Set<ApplicationAudience>();
+
+    /// <summary>The roles applications declare.</summary>
+    public DbSet<ApplicationRole> ApplicationRoles => Set<ApplicationRole>();
+
+    /// <summary>Who has which role.</summary>
+    public DbSet<RoleAssignment> RoleAssignments => Set<RoleAssignment>();
 
     /// <summary>The accounts for trying applications.</summary>
     public DbSet<TestAccount> TestAccounts => Set<TestAccount>();
@@ -191,6 +209,83 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
             member.HasOne<ApplicationUser>().WithMany().HasForeignKey(m => m.UserId).IsRequired();
             member.HasIndex(m => m.UserId);
         });
+
+        builder.Entity<Application>(application =>
+        {
+            application.ToTable("applications");
+            application.HasKey(a => a.Id);
+            application.Property(a => a.Name).HasMaxLength(200);
+            application.Property(a => a.NormalizedName).HasMaxLength(200);
+            application.Property(a => a.Description).HasMaxLength(1000);
+            application.HasIndex(a => a.NormalizedName).IsUnique();
+        });
+
+        builder.Entity<ApplicationClient>(client =>
+        {
+            client.ToTable("application_clients");
+            // The key is the client: it is of one application at most.
+            client.HasKey(c => c.ClientId);
+            client.HasOne<OpenIddictEntityFrameworkCoreApplication<Guid>>().WithOne().HasForeignKey<ApplicationClient>(c => c.ClientId).IsRequired();
+            client.HasOne<Application>().WithMany().HasForeignKey(c => c.ApplicationId).IsRequired();
+        });
+
+        builder.Entity<ApplicationAudience>(audience =>
+        {
+            audience.ToTable("application_audiences");
+            audience.HasKey(a => a.Audience);
+            audience.Property(a => a.Audience).HasMaxLength(500);
+            audience.HasOne<Application>().WithMany().HasForeignKey(a => a.ApplicationId).IsRequired();
+        });
+
+        builder.Entity<ApplicationRole>(role =>
+        {
+            role.ToTable("application_roles");
+            role.HasKey(r => new { r.ApplicationId, r.Key });
+            role.Property(r => r.Key).HasMaxLength(64);
+            role.Property(r => r.Name).HasMaxLength(200);
+            role.Property(r => r.Description).HasMaxLength(1000);
+            role.HasOne<Application>().WithMany().HasForeignKey(r => r.ApplicationId).IsRequired();
+        });
+
+        builder.Entity<RoleAssignment>(assignment =>
+        {
+            assignment.ToTable("role_assignments", table => table.HasCheckConstraint(
+                "CK_role_assignments_one_holder",
+                "(\"UserId\" IS NOT NULL AND \"GroupId\" IS NULL) OR (\"UserId\" IS NULL AND \"GroupId\" IS NOT NULL)"));
+            assignment.HasKey(a => a.Id);
+            assignment.Property(a => a.RoleKey).HasMaxLength(64);
+            assignment.HasOne<Application>().WithMany().HasForeignKey(a => a.ApplicationId).IsRequired();
+            // Not deleted with the role: a role somebody has stays declared. Checked when the statement ends, so that
+            // deleting the application takes both.
+            assignment.HasOne<ApplicationRole>().WithMany().HasForeignKey(a => new { a.ApplicationId, a.RoleKey }).IsRequired().OnDelete(DeleteBehavior.NoAction);
+            assignment.HasOne<ApplicationUser>().WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+            assignment.HasOne<Group>().WithMany().HasForeignKey(a => a.GroupId).OnDelete(DeleteBehavior.Cascade);
+            assignment.HasIndex(a => new { a.UserId, a.ApplicationId, a.RoleKey }).IsUnique();
+            assignment.HasIndex(a => new { a.GroupId, a.ApplicationId, a.RoleKey }).IsUnique();
+        });
+
+        if (Database.ProviderName == "Microsoft.EntityFrameworkCore.SqlServer")
+        {
+            // Where a database compares text without its case unless told otherwise, these are told: "Editor" is not "editor".
+            const string ByCharacter = "Latin1_General_100_BIN2";
+            foreach (var text in new PropertyBuilder<string>[]
+            {
+                builder.Entity<ApplicationAudience>().Property(a => a.Audience),
+                builder.Entity<ApplicationRole>().Property(r => r.Key),
+                builder.Entity<RoleAssignment>().Property(a => a.RoleKey),
+            })
+            {
+                text.UseCollation(ByCharacter);
+                // The provider takes keys that differ in case for one, whatever the collation, and would make an
+                // update of leaving one out and adding the other.
+                var byCharacter = new ValueComparer<string>(favorStructuralComparisons: false);
+                text.Metadata.SetValueComparer(byCharacter);
+                text.Metadata.SetProviderValueComparer(byCharacter);
+            }
+
+            // A clustered key is at most 900 bytes there, and an audience may take a thousand.
+            builder.Entity<ApplicationAudience>().HasKey(a => a.Audience).HasAnnotation("SqlServer:Clustered", false);
+        }
 
         builder.Entity<TestAccount>(account =>
         {

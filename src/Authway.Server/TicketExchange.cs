@@ -20,8 +20,9 @@ internal sealed class TicketExchange(
     IOpenIddictApplicationManager applications,
     UserManager<ApplicationUser> users,
     SignInTickets tickets,
-    InstallationSettings settings,
+    AccountStanding standing,
     Groups groups,
+    Applications roles,
     AuditTrail audit)
 {
     /// <summary>The type of the subject token: the only one this server exchanges.</summary>
@@ -119,9 +120,7 @@ internal sealed class TicketExchange(
         var user = id is { } found ? await users.FindByIdAsync(found.ToString()) : null;
         var why = user is null ? "not a ticket of this application"
             : user.AccountKind != AccountKinds.Automation ? "not an account a program operates"
-            : user.Suspended ? "suspended"
-            : !await settings.AutomationAccountsAsync() ? "accounts a program operates are not allowed"
-            : null;
+            : await standing.StoppedAsync(user);
         if (why is not null)
         {
             await audit.RefusedSignInAsync(context, user?.Id, user?.Email, why);
@@ -130,7 +129,8 @@ internal sealed class TicketExchange(
 
         var asked = request.GetScopes();
         string[] scopes = [.. (asked.Length > 0 ? asked : [.. await TokenEndpoint.ScopesOfAsync(applications, application)]).Where(scope => scope != Scopes.OfflineAccess)];
-        var identity = Identities.Of(user!, scopes, DateTimeOffset.UtcNow, targets, Identities.ByTicket, await groups.ToldAsync(user!.Id, scopes));
+        var identity = Identities.Of(user!, scopes, DateTimeOffset.UtcNow, targets, Identities.ByTicket,
+            await groups.ToldAsync(user!.Id, scopes), await roles.ToldAsync(user.Id, request.ClientId, scopes, targets));
         identity.SetAccessTokenLifetime(Lifetime);
         // An access token and nothing else, whatever the scopes would have a sign-in answer.
         foreach (var claim in identity.Claims)

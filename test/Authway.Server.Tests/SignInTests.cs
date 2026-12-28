@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Web;
 using Authway.Data;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
@@ -153,7 +154,7 @@ public abstract partial class ServerTests
     }
 
     [Fact]
-    public async Task ARefreshToken_BuysNewTokens_UntilTheAccountIsLockedOut()
+    public async Task ARefreshToken_BuysNewTokens_UntilTheAccountIsSuspended()
     {
         var (application, address) = await RegisterApplicationAndPersonAsync();
         var browser = server.CreateClient(followRedirects: false);
@@ -166,16 +167,47 @@ public abstract partial class ServerTests
         Assert.Equal(HttpStatusCode.OK, renewed.Status);
         Assert.Equal(address, Claims(renewed.Body.GetProperty("access_token").GetString()!).GetProperty("email").GetString());
 
-        using (var scope = server.Services.CreateScope())
-        {
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-            var person = await users.FindByEmailAsync(address);
-            await users.SetLockoutEndDateAsync(person!, DateTimeOffset.UtcNow.AddHours(1));
-        }
+        Assert.True((await AdminClient(AdminKey).PutAsJsonAsync(UserAt(await PersonIdAsync(address)), new { active = false })).IsSuccessStatusCode);
+        var suspended = await RefreshAsync(application, renewed.Body.GetProperty("refresh_token").GetString()!);
+        Assert.Equal(HttpStatusCode.BadRequest, suspended.Status);
+        Assert.Equal("invalid_grant", suspended.Body.GetProperty("error").GetString());
+    }
 
-        var locked = await RefreshAsync(application, renewed.Body.GetProperty("refresh_token").GetString()!);
-        Assert.Equal(HttpStatusCode.BadRequest, locked.Status);
-        Assert.Equal("invalid_grant", locked.Body.GetProperty("error").GetString());
+    /// <summary>Types wrong passwords for a person's address, as anybody may, until the account takes none.</summary>
+    private async Task LockOutAsync(string address)
+    {
+        await TypeWrongPasswordsAsync(address);
+        Assert.True(await WithDatabaseAsync(db => db.Users.Where(u => u.Email == address).Select(u => u.LockoutEnd != null).SingleAsync()));
+    }
+
+    private async Task TypeWrongPasswordsAsync(string address)
+    {
+        var browser = server.CreateClient(followRedirects: false);
+        var flow = await StartAsync(browser, await RegisterApplicationAsync(), Pkce.New().Challenge);
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var wrong = await browser.PostAsJsonAsync(new Uri($"/api/v1/login-flows/{flow}/password", UriKind.Relative), new { email = address, password = "not-the-password" });
+            Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task WrongPasswordsTypedByAnybody_LockThePasswordSignIn_AndNotWhatThePersonAlreadyHas()
+    {
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var tokens = await SignInTokensAsync(application, address);
+        await LockOutAsync(address);
+
+        var browser = server.CreateClient(followRedirects: false);
+        var flow = await StartAsync(browser, application, Pkce.New().Challenge);
+        var right = await browser.PostAsJsonAsync(new Uri($"/api/v1/login-flows/{flow}/password", UriKind.Relative), new { email = address, password = Password });
+        Assert.Equal(HttpStatusCode.Unauthorized, right.StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await UserInfoAsync(tokens.GetProperty("access_token").GetString()!)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(application, tokens.GetProperty("refresh_token").GetString()!)).Status);
+        // Nor does the administrator see an account that was turned off.
+        var user = await BodyOfAsync(await AdminClient(AdminKey).GetAsync(UserAt(await PersonIdAsync(address))));
+        Assert.True(user.GetProperty("user").GetProperty("active").GetBoolean());
     }
 
     [Fact]
@@ -314,6 +346,7 @@ public abstract partial class ServerTests
                 Permissions.Scopes.Profile,
                 Permissions.Prefixes.Scope + Scopes.OfflineAccess,
                 Permissions.Prefixes.Scope + "groups",
+                Permissions.Prefixes.Scope + "roles",
             },
             Requirements = { Requirements.Features.ProofKeyForCodeExchange },
         };

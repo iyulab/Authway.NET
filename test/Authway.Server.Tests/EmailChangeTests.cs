@@ -321,15 +321,21 @@ public abstract partial class ServerTests
     }
 
     /// <summary>Has the request wait for its turn to change the directory, and what else is done to the account come first.</summary>
-    private Task<T> OvertakenAsync<T>(Func<Task<T>> request, string person, Action<ApplicationUser> first) => WithDatabaseAsync(async db =>
+    private Task<T> OvertakenAsync<T>(Func<Task<T>> request, string person, Action<ApplicationUser> first) => OvertakenAsync(request, async db =>
+    {
+        var id = Guid.Parse(person);
+        first(await db.Users.SingleAsync(u => u.Id == id));
+        await db.SaveChangesAsync();
+    });
+
+    /// <summary>Has the request wait for its turn to change the directory, and another change come first.</summary>
+    private Task<T> OvertakenAsync<T>(Func<Task<T>> request, Func<AuthwayDbContext, Task> first) => WithDatabaseAsync(async db =>
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
         await db.Settings.Where(s => s.Name == Setting.DirectoryLock).ExecuteUpdateAsync(set => set.SetProperty(s => s.Value, "true"));
         var answer = request();
         await Task.Delay(1500);
-        var id = Guid.Parse(person);
-        first(await db.Users.SingleAsync(u => u.Id == id));
-        await db.SaveChangesAsync();
+        await first(db);
         await transaction.CommitAsync();
         return await answer;
     });

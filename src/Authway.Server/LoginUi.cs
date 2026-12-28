@@ -11,7 +11,7 @@ namespace Authway.Server;
 internal static class LoginUi
 {
     /// <summary>The prefixes the server answers itself; an address under one that it does not know is not found, whatever a screen would do.</summary>
-    private static readonly string[] ServerPaths = ["/api/", "/connect/", "/.well-known/"];
+    private static readonly string[] ServerPaths = ["/api/", "/access/", "/connect/", "/.well-known/"];
 
     public static void Use(WebApplication app)
     {

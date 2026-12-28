@@ -21,7 +21,8 @@ internal static class TokenEndpoint
         IOpenIddictApplicationManager applications,
         UserManager<ApplicationUser> users,
         Groups groups,
-        TestAccountsOption testAccounts,
+        Applications roles,
+        AccountStanding standing,
         TicketExchange exchange)
     {
         var request = context.GetOpenIddictServerRequest()
@@ -39,7 +40,7 @@ internal static class TokenEndpoint
 
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType())
         {
-            return await ForThePersonAsync(context, request, users, applications, groups, testAccounts);
+            return await ForThePersonAsync(context, request, users, applications, groups, roles, standing);
         }
 
         throw new InvalidOperationException($"The grant type {request.GrantType} is not handled.");
@@ -47,16 +48,16 @@ internal static class TokenEndpoint
 
     /// <summary>
     /// A code, or a refresh token, is exchanged for tokens for the person it was issued to,
-    /// as long as they are still someone who can sign in: an account that has been locked
+    /// as long as they are still someone who may sign in: an account that has been suspended
     /// or removed since gets nothing.
     /// </summary>
-    private static async Task<IResult> ForThePersonAsync(HttpContext context, OpenIddictRequest request, UserManager<ApplicationUser> users, IOpenIddictApplicationManager applications, Groups groups, TestAccountsOption testAccounts)
+    private static async Task<IResult> ForThePersonAsync(HttpContext context, OpenIddictRequest request, UserManager<ApplicationUser> users, IOpenIddictApplicationManager applications, Groups groups, Applications roles, AccountStanding standing)
     {
         var principal = (await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal
             ?? throw new InvalidOperationException("The code or the refresh token cannot be read.");
 
         var user = await users.FindByIdAsync(principal.GetClaim(Claims.Subject) ?? string.Empty);
-        if (user is null || !await users.CanBeUsedAsync(user, testAccounts))
+        if (user is null || await standing.StoppedAsync(user) is not null)
         {
             return Results.Forbid(
                 new AuthenticationProperties(new Dictionary<string, string?>
@@ -103,7 +104,9 @@ internal static class TokenEndpoint
             }
         }
 
-        var identity = Identities.Of(user, principal.GetScopes(), signedInAt, grant, MethodOf(principal), await groups.ToldAsync(user.Id, principal.GetScopes()));
+        var scopes = principal.GetScopes();
+        var identity = Identities.Of(user, scopes, signedInAt, grant, MethodOf(principal),
+            await groups.ToldAsync(user.Id, scopes), await roles.ToldAsync(user.Id, request.ClientId, scopes, grant ?? []));
         if (principal.GetAuthorizationId() is { } authorization)
         {
             identity.SetAuthorizationId(authorization);

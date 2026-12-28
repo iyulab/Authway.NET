@@ -119,6 +119,9 @@ builder.Services.AddScoped<People>();
 builder.Services.AddScoped<InstallationSettings>();
 builder.Services.AddScoped<SignupRequests>();
 builder.Services.AddScoped<Groups>();
+builder.Services.AddScoped<Applications>();
+builder.Services.AddScoped<AccountStanding>();
+builder.Services.AddSingleton<ClientCallers>();
 builder.Services.AddScoped<TestAccounts>();
 builder.Services.AddSingleton<TestAccountsOption>();
 builder.Services.AddSingleton<TicketSignIns>();
@@ -160,14 +163,14 @@ builder.Services.AddOpenIddict()
                .AllowRefreshTokenFlow()
                .AllowClientCredentialsFlow();
 
-        options.RegisterScopes(Scopes.Email, Scopes.Profile, Scopes.OfflineAccess, GroupsTold.Scope);
+        options.RegisterScopes(Scopes.Email, Scopes.Profile, Scopes.OfflineAccess, GroupsTold.Scope, RolesTold.Scope);
 
         ErrorPage.Add(options);
         SecretMethods.Add(options);
         TicketExchange.Add(options);
 
         // What a token says, as the discovery document advertises it.
-        options.RegisterClaims(Claims.Subject, Identities.TenantId, Claims.Email, Claims.EmailVerified, Claims.Name, Claims.AuthenticationTime, Claims.AuthenticationMethodReference, GroupsTold.Claim);
+        options.RegisterClaims(Claims.Subject, Identities.TenantId, Claims.Email, Claims.EmailVerified, Claims.Name, Claims.AuthenticationTime, Claims.AuthenticationMethodReference, GroupsTold.Claim, RolesTold.Claim);
 
         // A client proves itself with its secret — in the body of the request or as HTTP Basic, whichever it was
         // registered with (SecretMethods). The metadata does not offer a signed assertion: no client can be registered
@@ -299,6 +302,8 @@ SignUp.Map(app);
 LogoutFlowEndpoints.Map(app);
 ConsentFlowEndpoints.Map(app);
 AdminEndpoints.Map(app);
+ApplicationEndpoints.MapOwn(app);
+EvaluationEndpoint.Map(app);
 InvitationPublicEndpoints.Map(app);
 EmailEndpoints.Map(app);
 AccountEndpoints.Map(app);

@@ -25,24 +25,35 @@ internal static class SignInLimit
 
     private const int DefaultMailPer15Minutes = 20;
 
+    /// <summary>The attempts one address has in a minute.</summary>
+    public static RateLimitPartition<string> PerMinute(HttpContext context, IConfiguration configuration)
+    {
+        var limit = configuration.GetValue("Authway:Limits:SignInPerMinute", DefaultPerMinute);
+        return RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+    }
+
+    /// <summary>The answer to an attempt too many, which says when to come back.</summary>
+    public static IResult Refusal(HttpContext context, RateLimitLease lease)
+    {
+        var seconds = lease.TryGetMetadata(MetadataName.RetryAfter, out var after) ? (int)Math.Ceiling(after.TotalSeconds) : 60;
+        context.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Problems.Refuse(StatusCodes.Status429TooManyRequests, "too_many_requests", "Too many attempts. Try again later.", seconds);
+    }
+
     public static void Add(IServiceCollection services) => services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
         options.OnRejected = async (context, cancellation) =>
         {
-            var seconds = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var after) ? (int)Math.Ceiling(after.TotalSeconds) : 60;
-            context.HttpContext.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            await Problems.Refuse(StatusCodes.Status429TooManyRequests, "too_many_requests", "Too many attempts. Try again later.", seconds)
-                .ExecuteAsync(context.HttpContext);
+            await Refusal(context.HttpContext, context.Lease).ExecuteAsync(context.HttpContext);
         };
 
         options.AddPolicy(Policy, context =>
         {
             // Read when the address is first seen, from the configuration the host runs with.
-            var limit = context.RequestServices.GetRequiredService<IConfiguration>().GetValue("Authway:Limits:SignInPerMinute", DefaultPerMinute);
-            return RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+            return PerMinute(context, context.RequestServices.GetRequiredService<IConfiguration>());
         });
 
         // A mailbox is filled by many sources as easily as by one, so each account is also held to a few messages

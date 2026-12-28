@@ -163,7 +163,7 @@ internal static class GroupEndpoints
     /// <summary>Puts an account in a group or takes it out, and records it when that changed anything.</summary>
     internal static async Task<IResult> SetMemberAsync(Guid group, Guid account, bool member, HttpContext context, Groups groups, AuditTrail audit)
     {
-        var (changed, refused) = await groups.SetMemberAsync(group, account, member);
+        var (changed, refused) = await groups.SetMemberAsync(group, account, member, mayGiveRoles: PeopleEndpoints.ManagerOf(context) is null);
         if (refused is not null)
         {
             return refused;
@@ -188,7 +188,7 @@ internal static class GroupEndpoints
             actorId: manager?.Id, actorEmail: manager?.Email, details: new Dictionary<string, object?> { ["user_id"] = account.ToString() });
     }
 
-    private static (string? Name, string? Description, IResult? Refusal) Described(JsonElement body)
+    internal static (string? Name, string? Description, IResult? Refusal) Described(JsonElement body)
     {
         foreach (var member in new[] { "name", "description" })
         {
@@ -201,7 +201,7 @@ internal static class GroupEndpoints
         return (String(body, "name"), String(body, "description"), null);
     }
 
-    private static (int Limit, int Offset) Page(HttpContext context)
+    internal static (int Limit, int Offset) Page(HttpContext context)
     {
         var query = context.Request.Query;
         return (Math.Clamp(int.TryParse(query["limit"], CultureInfo.InvariantCulture, out var l) && l > 0 ? l : DefaultPerPage, 1, MostPerPage),

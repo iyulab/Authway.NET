@@ -40,7 +40,7 @@ internal static class Identities
     /// for. The access token says who and how to reach them; the ID token says
     /// what the application asked about them (<c>email</c>, <c>profile</c>).
     /// </summary>
-    public static ClaimsIdentity Of(ApplicationUser user, IEnumerable<string> scopes, DateTimeOffset authenticatedAt, IEnumerable<string>? audiences = null, string method = ByPassword, GroupsTold? groups = null)
+    public static ClaimsIdentity Of(ApplicationUser user, IEnumerable<string> scopes, DateTimeOffset authenticatedAt, IEnumerable<string>? audiences = null, string method = ByPassword, GroupsTold? groups = null, RolesTold? roles = null)
     {
         var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
         identity.SetClaim(Claims.Subject, user.Id.ToString());
@@ -73,6 +73,7 @@ internal static class Identities
         }
 
         identity.SetDestinations(DestinationsOf);
+        roles?.AddTo(identity);
         return identity;
     }
 

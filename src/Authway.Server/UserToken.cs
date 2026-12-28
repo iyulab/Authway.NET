@@ -11,7 +11,7 @@ namespace Authway.Server;
 /// <summary>
 /// The person a call is made for, from the access token it carries: what the contract calls a user token.
 /// The subject of a token an application holds for itself is the application, not a person, and an account
-/// that is suspended or locked out is nobody a call is answered for.
+/// that is suspended is nobody a call is answered for.
 /// </summary>
 internal static class UserToken
 {
@@ -21,7 +21,7 @@ internal static class UserToken
         var result = await context.AuthenticateAsync(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         var subject = result.Succeeded ? result.Principal?.GetClaim(Claims.Subject) : null;
         var user = subject is not null && Guid.TryParse(subject, out _) ? await users.FindByIdAsync(subject) : null;
-        if (user is null || !await users.CanBeUsedAsync(user, context.RequestServices.GetRequiredService<TestAccountsOption>()))
+        if (user is null || await context.RequestServices.GetRequiredService<AccountStanding>().StoppedAsync(user) is not null)
         {
             context.Response.Headers.WWWAuthenticate = "Bearer";
             return (null, null);
@@ -44,8 +44,7 @@ internal static class UserToken
             return (null, null, Unauthorized());
         }
 
-        var clientId = principal!.GetClaim(Claims.ClientId) ?? principal!.GetPresenters().FirstOrDefault();
-        if (clientId is null || await applications.FindByClientIdAsync(clientId) is not { } application
+        if (ClientOf(principal!) is not { } clientId || await applications.FindByClientIdAsync(clientId) is not { } application
             || !await applications.IsAccountScreenAsync(application))
         {
             return (null, null, Problems.Refuse(StatusCodes.Status403Forbidden, "account_application_required",
@@ -54,6 +53,9 @@ internal static class UserToken
 
         return (user, principal, null);
     }
+
+    /// <summary>The application the token was issued to.</summary>
+    public static string? ClientOf(ClaimsPrincipal principal) => principal.GetClaim(Claims.ClientId) ?? principal.GetPresenters().FirstOrDefault();
 
     public static IResult Unauthorized() =>
         Problems.Refuse(StatusCodes.Status401Unauthorized, "unauthorized", "A person's access token is required.");

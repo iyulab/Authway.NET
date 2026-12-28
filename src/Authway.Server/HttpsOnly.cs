@@ -8,7 +8,7 @@ namespace Authway.Server;
 /// typed into a page that came over the wire in the clear. An installation does not have to remember to set this up
 /// in its proxy.
 /// <para>
-/// Only pages are redirected. A redirect is for a browser; a program calling the API (<c>/api</c>) or the protocol
+/// Only pages are redirected. A redirect is for a browser; a program calling the API (<c>/api</c>, <c>/access</c>) or the protocol
 /// endpoints (<c>/connect</c>, <c>/.well-known</c>) is not one that follows it with its request intact — the protocol
 /// endpoints refuse plain http themselves outside development, and a backend may reach the API at an internal
 /// address of its own.
@@ -43,7 +43,7 @@ internal static class HttpsOnly
         app.UseWhen(context => IsPage(context.Request.Path), branch => branch.UseHttpsRedirection());
     }
 
-    private static readonly string[] NotPages = ["/api", "/connect", "/.well-known", "/health"];
+    private static readonly string[] NotPages = ["/api", "/access", "/connect", "/.well-known", "/health"];
 
     private static bool IsPage(PathString path) =>
         !NotPages.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));

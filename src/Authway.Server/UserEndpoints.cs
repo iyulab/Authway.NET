@@ -404,7 +404,7 @@ internal static class UserEndpoints
             ["email_verified"] = user.EmailConfirmed,
             ["account_kind"] = user.AccountKind,
             ["people_manager"] = user.PeopleManager,
-            ["active"] = !user.Suspended && !(user.LockoutEnd is { } lockedUntil && lockedUntil > DateTimeOffset.UtcNow),
+            ["active"] = !user.Suspended,
             ["avatar_url"] = user.AvatarUrl ?? string.Empty,
             ["connections"] = Array.Empty<string>(),
             ["totp_enabled"] = false,

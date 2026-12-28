@@ -61,7 +61,7 @@ public abstract partial class ServerTests
     }
 
     [Fact]
-    public async Task UserInfo_RefusesWhoHoldsNoToken_AndAnAccountThatIsLockedOut()
+    public async Task UserInfo_RefusesWhoHoldsNoToken_AndAnAccountThatIsSuspended()
     {
         var (application, address) = await RegisterApplicationAndPersonAsync();
         var pkce = Pkce.New();
@@ -70,12 +70,7 @@ public abstract partial class ServerTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await server.Client.GetAsync(new Uri("/connect/userinfo", UriKind.Relative))).StatusCode);
 
-        using (var scope = server.Services.CreateScope())
-        {
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-            await users.SetLockoutEndDateAsync((await users.FindByEmailAsync(address))!, DateTimeOffset.UtcNow.AddHours(1));
-        }
-
+        Assert.True((await AdminClient(AdminKey).PutAsJsonAsync(UserAt(await PersonIdAsync(address)), new { active = false })).IsSuccessStatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await UserInfoAsync(accessToken)).StatusCode);
     }
 

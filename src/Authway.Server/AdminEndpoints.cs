@@ -23,6 +23,7 @@ internal static class AdminEndpoints
         SignupRequestEndpoints.Map(admin);
         UserEndpoints.Map(admin);
         GroupEndpoints.Map(admin);
+        ApplicationEndpoints.Map(admin);
         if (app.ServiceProvider.GetRequiredService<TestAccountsOption>().Enabled)
         {
             TestAccountEndpoints.Map(admin);

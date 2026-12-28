@@ -43,6 +43,8 @@ internal static class CapabilitiesEndpoint
             ["administrator_created_accounts"] = true,
             ["email_change"] = EmailChangeEndpoints.Offered(context),
             ["groups"] = true,
+            ["application_roles"] = true,
+            ["access_evaluation"] = true,
             ["test_accounts"] = testAccounts.Enabled,
         }));
 }

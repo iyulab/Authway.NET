@@ -39,21 +39,26 @@ internal static class AdminRequest
             : null;
     }
 
-    internal static async Task<(JsonElement? Body, IResult? Refusal)> ReadBodyAsync(HttpRequest request)
+    internal static async Task<(JsonElement? Body, IResult? Refusal)> ReadBodyAsync(HttpRequest request, JsonDocumentOptions options = default)
     {
         try
         {
-            using var document = await JsonDocument.ParseAsync(request.Body);
+            using var document = await JsonDocument.ParseAsync(request.Body, options);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return (null, Refuse("invalid_request", "The body must be a JSON object."));
             }
 
+            ReadThrough(document.RootElement);
             return (document.RootElement.Clone(), null);
         }
         catch (JsonException)
         {
             return (null, Refuse("invalid_request", "The body is not valid JSON."));
+        }
+        catch (InvalidOperationException)
+        {
+            return (null, Refuse("invalid_request", "The body holds text that is not Unicode."));
         }
     }
 
@@ -73,6 +78,7 @@ internal static class AdminRequest
         try
         {
             using var document = JsonDocument.Parse(text);
+            ReadThrough(document.RootElement);
             return document.RootElement.ValueKind == JsonValueKind.Object
                 ? (document.RootElement.Clone(), null)
                 : (null, Refuse("invalid_request", "The body must be a JSON object."));
@@ -80,6 +86,40 @@ internal static class AdminRequest
         catch (JsonException)
         {
             return (null, Refuse("invalid_request", "The body is not valid JSON."));
+        }
+        catch (InvalidOperationException)
+        {
+            return (null, Refuse("invalid_request", "The body holds text that is not Unicode."));
+        }
+    }
+
+    /// <summary>
+    /// Reads every string of the document once, so that none fails later. JSON may escape half of a surrogate pair,
+    /// which is no character: the document parses, and reading that string throws.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A string is not text.</exception>
+    private static void ReadThrough(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                _ = element.GetString();
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    ReadThrough(item);
+                }
+
+                break;
+            case JsonValueKind.Object:
+                foreach (var member in element.EnumerateObject())
+                {
+                    _ = member.Name;
+                    ReadThrough(member.Value);
+                }
+
+                break;
         }
     }
 
