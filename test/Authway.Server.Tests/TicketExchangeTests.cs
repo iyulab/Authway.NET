@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 
 namespace Authway.Server.Tests;
 
@@ -33,6 +34,11 @@ public abstract partial class ServerTests
         var issued = await admin.PostAsJsonAsync(new Uri($"/api/v1/users/{id}/sign-in-tickets", UriKind.Relative), new { client_id = application });
         Assert.Equal(HttpStatusCode.Created, issued.StatusCode);
         var ticket = (await BodyOfAsync(issued)).GetProperty("ticket").GetString()!;
+
+        // Wrong passwords typed for its address do not count against an account that has none to guess.
+        await TypeWrongPasswordsAsync((await BodyOfAsync(made)).GetProperty("user").GetProperty("email").GetString()!);
+        Assert.Equal(0, await WithDatabaseAsync(db => db.Users.Where(u => u.Id == Guid.Parse(id)).Select(u => u.AccessFailedCount).SingleAsync()));
+        Assert.Null(await WithDatabaseAsync(db => db.Users.Where(u => u.Id == Guid.Parse(id)).Select(u => u.LockoutEnd).SingleAsync()));
 
         var answer = await GrantAsync(TokenExchange, application, ("subject_token", ticket), ("subject_token_type", SignInTicketType));
         Assert.Equal(HttpStatusCode.OK, answer.StatusCode);

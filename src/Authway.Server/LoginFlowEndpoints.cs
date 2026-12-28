@@ -180,20 +180,21 @@ internal static partial class LoginFlowEndpoints
             return InvalidCredentials();
         }
 
+        // An account that is not a person's has one way in of its own. No password for it is checked, not even one set
+        // through its mailbox: it is refused as a wrong one is, and no failure is counted on the account.
+        if (user.AccountKind != AccountKinds.Person)
+        {
+            hasher.VerifyHashedPassword(NoAccount, NoAccountHash.Value(hasher), body.Password);
+            store.Fail(flow);
+            await audit.RefusedSignInAsync(context, user.Id, user.Email, "password for an account that is not a person's");
+            return InvalidCredentials();
+        }
+
         var result = await signIn.CheckPasswordSignInAsync(user, body.Password, lockoutOnFailure: true);
         if (!result.Succeeded)
         {
             store.Fail(flow);
             await audit.RefusedSignInAsync(context, user.Id, user.Email, result.IsLockedOut ? "locked out" : "wrong password");
-            return InvalidCredentials();
-        }
-
-        // An account that is not a person's has one way in of its own: a password set through its mailbox is refused as
-        // a wrong one is.
-        if (user.AccountKind != AccountKinds.Person)
-        {
-            store.Fail(flow);
-            await audit.RefusedSignInAsync(context, user.Id, user.Email, "password for an account that is not a person's");
             return InvalidCredentials();
         }
 
