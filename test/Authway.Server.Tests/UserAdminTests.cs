@@ -39,6 +39,8 @@ public abstract partial class ServerTests
         await AssertRefusedAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { email = "no" }), HttpStatusCode.BadRequest, "invalid_request", "email");
 
         // Some of the address, whatever its case; a pattern character finds only itself.
+        var nobody = await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { text = "a\0b" }));
+        Assert.Equal(0, nobody.GetProperty("total").GetInt32());
         var some = await BodyOfAsync(await admin.PostAsJsonAsync(new Uri("/api/v1/users/search", UriKind.Relative), new { text = $" {email[1..].ToUpperInvariant()} " }));
         Assert.Equal(1, some.GetProperty("total").GetInt32());
         Assert.Equal(id, Assert.Single(some.GetProperty("users").EnumerateArray()).GetProperty("id").GetString());

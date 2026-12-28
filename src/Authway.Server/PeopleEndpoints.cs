@@ -163,7 +163,7 @@ internal static class PeopleEndpoints
 
         if (text.Length > 0)
         {
-            var pattern = $"%{Escaped(text)}%";
+            var pattern = Containing(text);
             accounts = accounts.Where(u => EF.Functions.Like(u.Email!.ToLower(), pattern, "\\") || EF.Functions.Like((u.DisplayName ?? string.Empty).ToLower(), pattern, "\\"));
         }
 
@@ -193,8 +193,14 @@ internal static class PeopleEndpoints
     }
 #pragma warning restore CA1304, CA1311
 
-    /// <summary>The text with what LIKE gives a meaning to escaped (<c>[</c> has one on SQL Server).</summary>
-    internal static string Escaped(string text) =>
+    /// <summary>
+    /// The LIKE pattern of what contains the text, with what LIKE gives a meaning to escaped (<c>[</c> has one on SQL
+    /// Server). Null, which matches nothing, for a text with control characters: nothing here has any, PostgreSQL refuses
+    /// U+0000, and SQL Server passes over some.
+    /// </summary>
+    internal static string? Containing(string text) => text.Any(char.IsControl) ? null : $"%{Escaped(text)}%";
+
+    private static string Escaped(string text) =>
         text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal)
             .Replace("_", "\\_", StringComparison.Ordinal).Replace("[", "\\[", StringComparison.Ordinal);
 

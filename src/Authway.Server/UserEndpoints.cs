@@ -229,7 +229,7 @@ internal static class UserEndpoints
 
         var limit = Math.Clamp(Number(body, "limit") is { } l and > 0 ? l : DefaultPerPage, 1, MostPerPage);
         var offset = Math.Max(Number(body, "offset") ?? 0, 0);
-        var pattern = $"%{PeopleEndpoints.Escaped(text.ToLowerInvariant())}%";
+        var pattern = PeopleEndpoints.Containing(text.ToLowerInvariant());
         var matching = users.Users.AsNoTracking()
             .Where(u => EF.Functions.Like(u.Email!.ToLower(), pattern, "\\") || EF.Functions.Like((u.DisplayName ?? string.Empty).ToLower(), pattern, "\\"));
         var total = await matching.CountAsync();

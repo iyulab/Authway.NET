@@ -83,7 +83,7 @@ internal sealed class Groups(AuthwayDbContext db, TimeProvider time)
     /// <summary>One page of the groups whose name holds the text, whatever its case, by name.</summary>
     public async Task<(List<GroupView> Page, int Total)> ListAsync(string text, int limit, int offset)
     {
-        var pattern = $"%{PeopleEndpoints.Escaped(Normalize(text))}%";
+        var pattern = PeopleEndpoints.Containing(Normalize(text));
         var found = db.Groups.AsNoTracking().Where(g => EF.Functions.Like(g.NormalizedName, pattern, "\\"));
         return (await Views(found.OrderBy(g => g.NormalizedName).Skip(offset).Take(limit)).ToListAsync(), await found.CountAsync());
     }

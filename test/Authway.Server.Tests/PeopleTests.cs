@@ -88,6 +88,7 @@ public abstract partial class ServerTests
             Assert.Empty(await NamesAsync($"?q={Uri.EscapeDataString($"{tag}%")}"));
             Assert.Equal([$"{tag} a [x]"], await NamesAsync($"?q={Uri.EscapeDataString($"{tag} a [")}"));
             Assert.Empty(await NamesAsync($"?q={tag}&state=suspended"));
+            Assert.Empty(await NamesAsync("?q=%00"));
 
             // Whoever asks comes first, and is shown as having signed in.
             var everyone = await BodyOfAsync(await AsAsync(token, HttpMethod.Get, PeopleAt("?limit=1")));
