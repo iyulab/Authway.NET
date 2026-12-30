@@ -113,6 +113,7 @@ builder.Services.AddScoped<Addresses>();
 SignInLimit.Add(builder.Services);
 builder.Services.AddSingleton<IFlowStore, MemoryFlowStore>();
 builder.Services.AddScoped<Consents>();
+builder.Services.AddScoped<SessionGrants>();
 builder.Services.AddScoped<SignInTickets>();
 builder.Services.AddScoped<TicketExchange>();
 builder.Services.AddScoped<People>();

@@ -212,6 +212,7 @@ internal static partial class LoginFlowEndpoints
         }
 
         await signIn.SignInAsync(user, AuthTime.Of(body.Remember, time.GetUtcNow()));
+        BrowserId.Keep(context);
         await people.SignedInAsync(user.Id, time.GetUtcNow());
         store.SignedIn(flow, user.Id.ToString());
         await audit.RecordAsync(context, AuditActions.UserLogin, "user", user.Id.ToString(), actorId: user.Id, actorEmail: user.Email);

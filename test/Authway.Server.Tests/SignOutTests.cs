@@ -6,6 +6,8 @@ using System.Web;
 using Authway.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using OpenIddict.Abstractions;
+using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Authway.Server.Tests;
 
@@ -115,6 +117,57 @@ public abstract partial class ServerTests
         // And the flow is spent.
         var twice = await browser.PostAsync(new Uri($"/api/v1/logout-flows/{flow}", UriKind.Relative), null);
         Assert.Equal(HttpStatusCode.Gone, twice.StatusCode);
+    }
+
+    [Fact]
+    public async Task SigningOut_EndsEverySignInOfTheBrowser_AndNoneOfAnother()
+    {
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        async Task<JsonElement> SignInAsync(HttpClient at)
+        {
+            var pkce = Pkce.New();
+            return (await ExchangeAsync(application, await SignInAndGetCodeAsync(at, application, address, pkce), pkce.Verifier)).Body;
+        }
+
+        var elsewhere = await SignInAsync(server.CreateClient(followRedirects: false));
+        var browser = server.CreateClient(followRedirects: false);
+        var first = await SignInAsync(browser);
+
+        // Asked to sign in again: a new session in the same browser.
+        var pkce = Pkce.New();
+        var asked = (await browser.GetAsync(new Uri(AuthorizeUrl(application, pkce.Challenge, prompt: "login"), UriKind.Relative))).Headers.Location!.OriginalString;
+        Assert.StartsWith("/login?flow=", asked);
+        var signedIn = await browser.PostAsJsonAsync(new Uri($"/api/v1/login-flows/{HttpUtility.ParseQueryString(asked[(asked.IndexOf('?') + 1)..])["flow"]}/password", UriKind.Relative), new { email = address, password = Password });
+        using var next = JsonDocument.Parse(await signedIn.Content.ReadAsStringAsync());
+        var back = await browser.GetAsync(new Uri(next.RootElement.GetProperty("redirect_to").GetString()!, UriKind.RelativeOrAbsolute));
+        var second = (await ExchangeAsync(application, HttpUtility.ParseQueryString(back.Headers.Location!.Query)["code"]!, pkce.Verifier)).Body;
+
+        // One authorization for each browser and application, however often they sign in.
+        var subject = Claims(second.GetProperty("access_token").GetString()!).GetProperty("sub").GetString()!;
+        using (var scope = server.Services.CreateScope())
+        {
+            var authorizations = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
+            var count = 0;
+            await foreach (var authorization in authorizations.FindBySubjectAsync(subject))
+            {
+                count += await authorizations.HasTypeAsync(authorization, AuthorizationTypes.AdHoc) ? 1 : 0;
+            }
+
+            Assert.Equal(2, count);
+        }
+
+        var leaving = (await browser.GetAsync(new Uri($"/connect/logout?id_token_hint={Uri.EscapeDataString(second.GetProperty("id_token").GetString()!)}", UriKind.Relative))).Headers.Location!.OriginalString;
+        var done = await browser.PostAsync(new Uri($"/api/v1/logout-flows/{HttpUtility.ParseQueryString(leaving[(leaving.IndexOf('?') + 1)..])["flow"]}", UriKind.Relative), null);
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+
+        foreach (var ended in new[] { first, second })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await UserInfoAsync(ended.GetProperty("access_token").GetString()!)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await RefreshAsync(application, ended.GetProperty("refresh_token").GetString()!)).Status);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await UserInfoAsync(elsewhere.GetProperty("access_token").GetString()!)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(application, elsewhere.GetProperty("refresh_token").GetString()!)).Status);
     }
 
     [Fact]

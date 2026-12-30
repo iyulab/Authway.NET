@@ -27,6 +27,7 @@ internal static class LogoutFlowEndpoints
         SignInManager<ApplicationUser> signIn,
         IOpenIddictTokenManager tokens,
         IOpenIddictAuthorizationManager authorizations,
+        SessionGrants grants,
         AuditTrail audit)
     {
         var state = store.Find(flow, FlowKind.Logout, out var open);
@@ -54,11 +55,27 @@ internal static class LogoutFlowEndpoints
         await signIn.SignOutAsync();
         if (subject is not null)
         {
-            // What the person was given in the session — across every application — stops working with it.
-            await tokens.RevokeBySubjectAsync(subject);
-            await authorizations.RevokeBySubjectAsync(subject);
+            // What the person was given in this browser stops working. Their other browsers and devices go on:
+            // POST /api/v1/logout ends those. A session begun before browsers were told apart ends everything.
+            if (BrowserId.Of(context) is { } browser)
+            {
+                await grants.EndAsync(browser, subject, open.ClientId);
+            }
+            else
+            {
+                await tokens.RevokeBySubjectAsync(subject);
+                await authorizations.RevokeBySubjectAsync(subject);
+            }
+
+            var details = new Dictionary<string, object?> { ["scope"] = "session" };
+            if (open.ClientId.Length > 0)
+            {
+                details["client_id"] = open.ClientId;
+            }
+
             await audit.RecordAsync(context, AuditActions.UserLogout, "user", subject,
-                actorId: Guid.TryParse(subject, out var person) ? person : null, actorEmail: session.Principal?.FindFirst(Claims.Email)?.Value);
+                actorId: Guid.TryParse(subject, out var person) ? person : null, actorEmail: session.Principal?.FindFirst(Claims.Email)?.Value,
+                details: details);
         }
 
         store.Complete(flow);

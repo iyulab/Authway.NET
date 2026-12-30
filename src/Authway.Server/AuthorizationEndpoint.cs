@@ -32,6 +32,7 @@ internal static class AuthorizationEndpoint
         UserManager<ApplicationUser> users,
         IFlowStore flows,
         Consents consents,
+        SessionGrants grants,
         TicketSignIns ticketSignIns,
         SignInManager<ApplicationUser> signIn,
         TestAccountsOption testAccounts,
@@ -70,6 +71,7 @@ internal static class AuthorizationEndpoint
         // program operates gets none, so that its next request asks for a sign-in again.
         ApplicationUser? byTicket = null;
         var method = AuthTime.MethodOf(session);
+        var browser = BrowserId.Of(context);
         if (ticketSignIns.Take(request.GetParameter(TicketSignIns.Parameter)?.ToString(), request.ClientId!, context) is { } handedOver)
         {
             byTicket = await users.FindByIdAsync(handedOver.UserId);
@@ -80,9 +82,11 @@ internal static class AuthorizationEndpoint
 
             authenticatedAt = time.GetUtcNow();
             method = byTicket.AccountKind == AccountKinds.Test ? Identities.ByChoice : Identities.ByTicket;
+            browser = null;
             if (byTicket.AccountKind != AccountKinds.Automation)
             {
                 await signIn.SignInAsync(byTicket, AuthTime.Of(false, authenticatedAt.Value, method));
+                browser = BrowserId.Keep(context);
             }
         }
 
@@ -160,7 +164,9 @@ internal static class AuthorizationEndpoint
         }
 
         var identity = Identities.Of(user, consent.Scopes, authenticatedAt!.Value, named.Length > 0 ? named.Distinct(StringComparer.Ordinal) : null, method);
-        identity.SetAuthorizationId(consent.AuthorizationId);
+        identity.SetAuthorizationId(browser is null
+            ? consent.AuthorizationId
+            : await grants.GrantAsync(browser, subject, application, consent.Scopes));
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 

@@ -6,7 +6,7 @@ namespace Authway.Server;
 
 /// <summary>What a person has already said yes to for an application.</summary>
 /// <param name="Scopes">The scopes the answer covers; the tokens are issued for these.</param>
-/// <param name="AuthorizationId">The authorization the answer is kept in; the tokens are tied to it.</param>
+/// <param name="AuthorizationId">The authorization the answer is kept in; tokens given in no session are tied to it (<see cref="SessionGrants"/>).</param>
 internal sealed record Consent(IReadOnlyList<string> Scopes, string AuthorizationId);
 
 /// <summary>
