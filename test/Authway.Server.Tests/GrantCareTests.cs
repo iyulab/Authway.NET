@@ -24,10 +24,11 @@ public abstract partial class ServerTests
         using var scope = server.Services.CreateScope();
         var tokens = scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>();
         var authorizations = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
-        var (tokensRemoved, grantsRemoved) = await GrantCare.RemoveAsync(tokens, authorizations, now - GrantCare.Kept, CancellationToken.None);
+        await GrantCare.RemoveAsync(tokens, authorizations, now - GrantCare.Kept, CancellationToken.None);
 
-        Assert.True(tokensRemoved >= 2);
-        Assert.True(grantsRemoved >= 2);
+        // How many were removed says nothing here: a server of these tests may have removed them by itself just before.
+        Assert.Equal(0, await TokensOfAsync(ended));
+        Assert.Equal(0, await TokensOfAsync(takenBack));
         Assert.Null(await authorizations.FindByIdAsync(ended));
         Assert.Null(await authorizations.FindByIdAsync(takenBack));
         Assert.Equal(1, await TokensOfAsync(inUse));
