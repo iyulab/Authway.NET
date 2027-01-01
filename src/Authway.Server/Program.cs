@@ -106,6 +106,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AuditTrail>();
 builder.Services.AddHostedService<AuditRetention>();
+builder.Services.AddHostedService<GrantCare>();
 builder.Services.AddHostedService<SignupRequestCare>();
 builder.Services.AddHostedService<AddressCare>();
 builder.Services.AddSingleton<PendingEmailChanges>();

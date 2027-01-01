@@ -42,6 +42,9 @@ The server reads its settings from configuration (environment variables use `__`
 | `Authway:Keys:PreviousCertificates:0:File`, `Password` or `Thumbprint` | The certificate that was replaced, for the first start with the new one. |
 | `Authway:Audit:RetentionDays` | How long audit entries are kept (default 365, at least 30); the ones past it are removed once a day. |
 
+Records of tokens and grants that have ended are removed once a day as well, 14 days after they were made at the
+earliest; nothing has to be scheduled on the database.
+
 An installation is one tenant. What it does not offer is said by `GET /api/v1/capabilities`, and a call for
 something it does not offer is refused with the code the contract names.
 

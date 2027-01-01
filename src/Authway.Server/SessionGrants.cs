@@ -24,9 +24,12 @@ internal sealed class SessionGrants(
     public async Task<string> GrantAsync(string browser, string subject, object application, IReadOnlyList<string> scopes)
     {
         var client = await applications.GetIdAsync(application);
+        // One old enough to be removed when its last token has ended is left to end: it could go while this one is made.
+        var since = time.GetUtcNow() - GrantCare.Kept + TimeSpan.FromDays(1);
         foreach (var made in await MadeInAsync(browser, subject, client))
         {
-            if ((await authorizations.GetScopesAsync(made)).ToHashSet(StringComparer.Ordinal).SetEquals(scopes))
+            if (await authorizations.GetCreationDateAsync(made) > since
+                && (await authorizations.GetScopesAsync(made)).ToHashSet(StringComparer.Ordinal).SetEquals(scopes))
             {
                 return (await authorizations.GetIdAsync(made))!;
             }
