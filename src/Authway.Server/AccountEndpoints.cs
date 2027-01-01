@@ -20,6 +20,13 @@ internal static class AccountEndpoints
         app.MapPost("/api/v1/users/password", ChangePasswordAsync).RequireRateLimiting(SignInLimit.Policy);
         app.MapGet("/api/v1/account-entry", AccountEntryAsync);
         app.MapGet("/api/v1/users/mfa/status", SecondFactorStatusAsync);
+
+        // What a person may ask of their own account and this server does not have. Without these the path would name a
+        // user to the administration's GET /users/{id}, which answers that the caller's token is no good.
+        foreach (var absent in new[] { "connections", "delegations" })
+        {
+            app.MapGet($"/api/v1/users/{absent}", () => Problems.Refuse(StatusCodes.Status404NotFound, "not_found", "This installation does not offer this."));
+        }
     }
 
     /// <summary>

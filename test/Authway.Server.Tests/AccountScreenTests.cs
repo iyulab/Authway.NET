@@ -49,6 +49,18 @@ public abstract partial class ServerTests
     }
 
     [Fact]
+    public async Task WhatTheAccountScreenAsksForAndIsNotOffered_IsNotFound_AndNeverARefusedToken()
+    {
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var token = await AccountScreenTokenAsync(application, address);
+        foreach (var asked in new[] { "connections", "delegations", "email-change" })
+        {
+            var answer = await AsAsync(token, HttpMethod.Get, new Uri($"/api/v1/users/{asked}", UriKind.Relative));
+            Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task TheAccountScreensClient_TakesItsAddressFromConfiguration_NeverFromTheRequest()
     {
         var (application, _) = await RegisterApplicationAndPersonAsync();
