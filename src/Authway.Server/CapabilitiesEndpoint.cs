@@ -14,7 +14,7 @@ internal static class CapabilitiesEndpoint
     /// <summary>Whether signing up is enough, or an administrator approves each person.</summary>
     private static readonly string[] SignupApprovals = [SignupPolicy.Auto, SignupPolicy.ByAdmin];
 
-    public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", (HttpContext context, Passkeys.RelyingParty relyingParty, TestAccountsOption testAccounts) => Results.Json(
+    public static void Map(IEndpointRouteBuilder app) => app.MapGet("/api/v1/capabilities", async (HttpContext context, Passkeys.RelyingParty relyingParty, TestAccountsOption testAccounts) => Results.Json(
         new Dictionary<string, object>
         {
             ["multi_tenant"] = false,
@@ -41,10 +41,11 @@ internal static class CapabilitiesEndpoint
             ["client_provider_apps"] = false,
             ["ciba"] = false,
             ["administrator_created_accounts"] = true,
-            ["email_change"] = EmailChangeEndpoints.Offered(context),
+            ["email_change"] = await EmailChangeEndpoints.OfferedAsync(context),
             ["groups"] = true,
             ["application_roles"] = true,
             ["access_evaluation"] = true,
+            ["installation_settings"] = true,
             ["test_accounts"] = testAccounts.Enabled,
         }));
 }

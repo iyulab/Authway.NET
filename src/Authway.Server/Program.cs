@@ -110,6 +110,7 @@ builder.Services.AddHostedService<GrantCare>();
 builder.Services.AddHostedService<SignupRequestCare>();
 builder.Services.AddHostedService<AddressCare>();
 builder.Services.AddSingleton<PendingEmailChanges>();
+builder.Services.AddSingleton<MailTries>();
 builder.Services.AddScoped<Addresses>();
 SignInLimit.Add(builder.Services);
 builder.Services.AddSingleton<IFlowStore, MemoryFlowStore>();
@@ -311,6 +312,7 @@ EmailEndpoints.Map(app);
 AccountEndpoints.Map(app);
 EmailChangeEndpoints.Map(app);
 PeopleEndpoints.Map(app);
+InstallationEndpoints.Map(app);
 Authway.Server.Passkeys.PasskeyEndpoints.Map(app);
 SignOutEverywhere.Map(app);
 

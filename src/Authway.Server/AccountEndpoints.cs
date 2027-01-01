@@ -1,6 +1,7 @@
 using System.Globalization;
 using Authway.Data;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
 using static Authway.Server.AdminRequest;
 using static OpenIddict.Abstractions.OpenIddictConstants;
@@ -14,6 +15,9 @@ namespace Authway.Server;
 /// </summary>
 internal static class AccountEndpoints
 {
+    /// <summary>How long a person is shown that a recovery link was made for their account.</summary>
+    private static readonly TimeSpan RecoveryShown = TimeSpan.FromDays(30);
+
     public static void Map(IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/profile/me", ProfileAsync);
@@ -86,7 +90,7 @@ internal static class AccountEndpoints
         return user is null ? UserToken.Unauthorized() : Results.Json(new { enabled = false, recovery_codes_left = 0 });
     }
 
-    private static async Task<IResult> ProfileAsync(HttpContext context, UserManager<ApplicationUser> users)
+    private static async Task<IResult> ProfileAsync(HttpContext context, UserManager<ApplicationUser> users, AuthwayDbContext db, TimeProvider time)
     {
         var (user, principal) = await UserToken.AuthenticateAsync(context, users);
         if (user is null)
@@ -111,6 +115,24 @@ internal static class AccountEndpoints
         if (principal!.HasScope(Scopes.Profile))
         {
             profile["name"] = user.DisplayName;
+        }
+
+        // Only the account screen, where the person looks after their account, tells them of a link made for it.
+        if (await context.RequestServices.GetRequiredService<IOpenIddictApplicationManager>().IsAccountScreenTokenAsync(principal!))
+        {
+            var since = time.GetUtcNow() - RecoveryShown;
+            var made = await db.EmailTokens.AsNoTracking()
+                .Where(t => t.UserId == user.Id && t.Purpose == EmailToken.Recovery && t.CreatedAt > since)
+                .OrderByDescending(t => t.CreatedAt).FirstOrDefaultAsync();
+            if (made is not null)
+            {
+                profile["recovery_link"] = new Dictionary<string, object?>
+                {
+                    ["made_by"] = made.MadeBy,
+                    ["made_at"] = made.CreatedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                    ["used_at"] = made.UsedAt?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                };
+            }
         }
 
         return Results.Json(profile);

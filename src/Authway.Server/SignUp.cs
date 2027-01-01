@@ -33,7 +33,7 @@ internal static class SignUp
     {
         var services = context.RequestServices;
         var policy = await services.GetRequiredService<InstallationSettings>().SignupAsync();
-        return services.GetRequiredService<IMailSender>().Sends && LinkBase(context) is not null ? policy : policy with { ModeSet = SignupPolicy.Closed };
+        return LinkBase(context) is not null && await services.GetRequiredService<IMailSender>().SendsAsync(context.RequestAborted) ? policy : policy with { ModeSet = SignupPolicy.Closed };
     }
 
     internal static string? LinkBase(HttpContext context) =>

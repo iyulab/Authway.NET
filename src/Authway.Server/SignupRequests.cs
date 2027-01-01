@@ -120,19 +120,19 @@ internal sealed partial class SignupRequests(AuthwayDbContext db, InstallationSe
     }
 
     /// <summary>
-    /// Mails the people managers that requests wait, at most once a day and only when one came since the last mail.
+    /// Mails those who look after the people that requests wait, at most once a day and only when one came since the last mail.
     /// Run one at a time (<see cref="MailQueue"/>). With nobody to tell, the next request tries again.
     /// </summary>
     public async Task TellAsync(string baseUrl, CancellationToken cancellation)
     {
         var now = time.GetUtcNow();
         var told = await settings.SignupRequestsToldAtAsync();
-        if (!mail.Sends || told > now - TellEvery || await Open().OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync(cancellation) is not { } newest || newest.CreatedAt <= told)
+        if (!await mail.SendsAsync(cancellation) || told > now - TellEvery || await Open().OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync(cancellation) is not { } newest || newest.CreatedAt <= told)
         {
             return;
         }
 
-        var managers = await db.Users.AsNoTracking().Where(u => u.PeopleManager && !u.Suspended && u.AccountKind == AccountKinds.Person).Select(u => u.Email!).ToListAsync(cancellation);
+        var managers = await db.Users.AsNoTracking().Where(u => (u.PeopleManager || u.Administrator) && !u.Suspended && u.AccountKind == AccountKinds.Person).Select(u => u.Email!).ToListAsync(cancellation);
         if (managers.Count == 0)
         {
             return;

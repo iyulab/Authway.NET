@@ -198,10 +198,13 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
     private const string NameSetting = "name";
 
     /// <summary>The installation's name: the contract's tenant name, shown where a person is invited.</summary>
-    public async Task<string> NameAsync()
+    public async Task<string> NameAsync() => await GivenNameAsync() ?? DefaultName;
+
+    /// <summary>The name someone gave the installation; null until then.</summary>
+    public async Task<string?> GivenNameAsync()
     {
         var stored = await db.Settings.AsNoTracking().Where(s => s.Name == NameSetting).Select(s => s.Value).FirstOrDefaultAsync();
-        return stored is null ? DefaultName : System.Text.Json.JsonSerializer.Deserialize<string>(stored) ?? DefaultName;
+        return stored is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(stored);
     }
 
     public Task SetNameAsync(string name) => SetAsync(NameSetting, System.Text.Json.JsonSerializer.Serialize(name));
@@ -259,6 +262,19 @@ internal sealed class InstallationSettings(AuthwayDbContext db, IConfiguration c
                 db.Settings.Remove(row);
                 await db.SaveChangesAsync();
             }
+        }
+    }
+
+    /// <summary>Keeps what an administrator chose for the installation's mail; null goes back to what the server is configured with.</summary>
+    public async Task SetMailAsync(string? chosen)
+    {
+        if (chosen is not null)
+        {
+            await SetAsync(Mail.MailConnections.SettingName, chosen);
+        }
+        else
+        {
+            await db.Settings.Where(s => s.Name == Mail.MailConnections.SettingName).ExecuteDeleteAsync();
         }
     }
 

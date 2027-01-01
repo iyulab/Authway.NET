@@ -103,6 +103,8 @@ public abstract class ServerFixture : IAsyncLifetime, IServerFixture
                 ["Authway:Database:Provider"] = Provider.ToString(),
                 ["ConnectionStrings:Authway"] = ConnectionString,
                 ["Authway:Ui:Directory"] = UiDirectory,
+                // Every test of the settings page is one and the same installation's tries.
+                ["Authway:Limits:MailTriesPer15Minutes"] = "1000",
             }));
         });
         // The server creates the schema it runs on when it starts.

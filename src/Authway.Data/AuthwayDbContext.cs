@@ -144,6 +144,7 @@ public class AuthwayDbContext(DbContextOptions<AuthwayDbContext> options)
             token.HasKey(t => t.Id);
             token.Property(t => t.Purpose).HasMaxLength(16);
             token.Property(t => t.TokenHash).HasMaxLength(64);
+            token.Property(t => t.MadeBy).HasMaxLength(EmailToken.MadeByMaxLength);
             token.HasIndex(t => t.TokenHash).IsUnique();
             // How many links an account was sent lately.
             token.HasIndex(t => new { t.UserId, t.Purpose, t.CreatedAt });

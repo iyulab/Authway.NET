@@ -10,9 +10,10 @@ using static Authway.Server.AdminRequest;
 namespace Authway.Server;
 
 /// <summary>
-/// The people page (<c>/api/v1/people</c>): a person marked as a people manager invites, suspends and removes the
+/// The people page (<c>/api/v1/people</c>): a people manager or an administrator invites, suspends and removes the
 /// other people, with the account screen's token and no other — an application that holds a manager's token cannot
-/// manage people with it. It gives nothing else of the administration.
+/// manage people with it. An administrator's account is out of a people manager's reach. It gives nothing else of the
+/// administration.
 /// </summary>
 internal static class PeopleEndpoints
 {
@@ -47,13 +48,28 @@ internal static class PeopleEndpoints
         people.MapPut("/{id}", UpdateAsync);
         people.MapDelete("/{id}", DeleteAsync);
         people.MapPost("/{id}/password-reset", SendPasswordResetAsync);
+        people.MapPost("/{id}/recovery-link", MakeRecoveryLinkAsync);
         people.MapDelete("/{id}/sessions", EndSessionsAsync);
     }
 
-    /// <summary>The people manager the call is made by; none when an administrator makes it.</summary>
+    /// <summary>The person the call is made by, who looks after the people; none when it is made with the administration key.</summary>
     public static ApplicationUser? ManagerOf(HttpContext context) => context.Items[ManagerItem] as ApplicationUser;
 
-    private static async ValueTask<object?> LetManagersInAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    /// <summary>Whether that person signed in recently, as what reaches far asks for.</summary>
+    public static bool SignedInRecently(HttpContext context) => context.Items[RecentItem] is true;
+
+    private static ValueTask<object?> LetManagersInAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next) =>
+        LetInAsync(invocation, next, user => user.ManagesPeople ? null
+            : Problems.Refuse(StatusCodes.Status403Forbidden, "people_manager_required", "Only a people manager of the organization can do this."));
+
+    /// <summary>Lets an administrator's call through.</summary>
+    public static ValueTask<object?> LetAdministratorsInAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next) =>
+        LetInAsync(invocation, next, user => user.Administrator ? null : AdministratorRequired());
+
+    internal static IResult AdministratorRequired() =>
+        Problems.Refuse(StatusCodes.Status403Forbidden, "administrator_required", "Only an administrator of the organization can do this.");
+
+    private static async ValueTask<object?> LetInAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next, Func<ApplicationUser, IResult?> refuse)
     {
         var context = invocation.HttpContext;
         var (user, principal, refusal) = await UserToken.AuthenticateAccountScreenAsync(
@@ -65,9 +81,9 @@ internal static class PeopleEndpoints
             return refusal;
         }
 
-        if (!user.PeopleManager)
+        if (refuse(user) is { } notAllowed)
         {
-            return Problems.Refuse(StatusCodes.Status403Forbidden, "people_manager_required", "Only a people manager of the organization can do this.");
+            return notAllowed;
         }
 
         context.Items[ManagerItem] = user;
@@ -90,14 +106,19 @@ internal static class PeopleEndpoints
             return PasskeyEndpoints.StaleSignIn(context, "Sign in again to put someone in a group.");
         }
 
-        return Guid.TryParse(id, out var person) && Guid.TryParse(group, out var key) && await people.FindAsync(person) is not null
-            ? await GroupEndpoints.SetMemberAsync(key, person, member, context, groups, audit)
-            : NotFound();
+        if (!Guid.TryParse(id, out var person) || !Guid.TryParse(group, out var key) || await people.FindAsync(person) is not { } user)
+        {
+            return NotFound();
+        }
+
+        return OutOfReach(context, user) ?? await GroupEndpoints.SetMemberAsync(key, person, member, context, groups, audit);
     }
 
     /// <summary>What the page shows around the list.</summary>
     private static async Task<IResult> OrganizationAsync(HttpContext context, IOpenIddictApplicationManager applications, InstallationSettings settings, IMailSender mail)
     {
+        var me = ManagerOf(context)!;
+        var sendsMail = await mail.SendsAsync(context.RequestAborted);
         var offered = new List<(string ClientId, string Name)>();
         await foreach (var application in applications.ListAsync())
         {
@@ -113,9 +134,11 @@ internal static class PeopleEndpoints
         return Results.Json(new
         {
             name = await settings.NameAsync(),
-            me = ManagerOf(context)!.Id.ToString(),
+            me = me.Id.ToString(),
+            administrator = me.Administrator,
             applications = offered.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(a => new { client_id = a.ClientId, name = a.Name }),
-            sends_mail = mail.Sends,
+            sends_mail = sendsMail,
+            makes_recovery_links = me.Administrator && !sendsMail && SignUp.LinkBase(context) is not null,
             edits_groups = await settings.PeopleManagersEditGroupsAsync(),
         });
     }
@@ -173,14 +196,16 @@ internal static class PeopleEndpoints
         var total = lead + await others.CountAsync();
 
         var another = await people.AnotherManagesAsync(me);
-        var page = (asker is null ? [] : new[] { View(asker, last: !another) })
+        var administrators = await db.Users.Where(u => u.Administrator && !u.Suspended).Select(u => u.Id).Take(2).ToListAsync();
+        Guid? lastAdministrator = administrators is [var only] ? only : null;
+        var page = (asker is null ? [] : new[] { View(asker, last: !another, lastAdministrator) })
             .Concat(waiting.Select(View)).Concat(invitations.Select(View)).Skip(offset).Take(limit).ToList();
         if (page.Count < limit)
         {
-            // Whoever asks is an active manager, so of the others none is the last one.
+            // Whoever asks looks after the people and is active, so of the others none is the last one to.
             var rest = await others.OrderBy(u => (u.DisplayName ?? u.Email)!.ToLower()).ThenBy(u => u.Id)
                 .Skip(Math.Max(offset - lead, 0)).Take(limit - page.Count).ToListAsync();
-            page.AddRange(rest.Select(u => View(u, last: false)));
+            page.AddRange(rest.Select(u => View(u, last: false, lastAdministrator)));
         }
 
         var groupsOf = await groups.OfAsync([.. page.Select(p => Guid.Parse((string)p["id"]!))]);
@@ -214,9 +239,21 @@ internal static class PeopleEndpoints
 
         var active = Bool(body!.Value, "active");
         var manager = Bool(body.Value, "people_manager");
-        if ((active is null) == (manager is null))
+        var administrator = Bool(body.Value, "administrator");
+        if (new[] { active, manager, administrator }.Count(v => v is not null) != 1)
         {
-            return Refuse("invalid_request", "Send either active or people_manager.");
+            return Refuse("invalid_request", "Send one of active, people_manager and administrator.");
+        }
+
+        var me = ManagerOf(context)!;
+        if (administrator is not null && !me.Administrator)
+        {
+            return AdministratorRequired();
+        }
+
+        if (administrator is not null && context.Items[RecentItem] is not true)
+        {
+            return PasskeyEndpoints.StaleSignIn(context, "Sign in again to change who the administrators are.");
         }
 
         if (manager is not null && context.Items[RecentItem] is not true)
@@ -229,17 +266,21 @@ internal static class PeopleEndpoints
             return NotFound();
         }
 
-        var change = manager is { } named ? await people.SetManagerAsync(key, named) : await people.SetSuspendedAsync(key, suspended: !active!.Value);
+        var change = administrator is { } administers ? await people.SetAdministratorAsync(me, key, administers)
+            : manager is { } named ? await people.SetManagerAsync(me, key, named)
+            : await people.SetSuspendedAsync(me, key, suspended: !active!.Value);
         if (Refused(change) is { } refusal)
         {
             return refusal;
         }
 
-        await RecordAsync(audit, context, (manager, active) switch
+        await RecordAsync(audit, context, (administrator, manager, active) switch
         {
-            (true, _) => AuditActions.UserPeopleManagerNamed,
-            (false, _) => AuditActions.UserPeopleManagerRemoved,
-            (_, true) => AuditActions.UserReactivated,
+            (true, _, _) => AuditActions.UserAdministratorNamed,
+            (false, _, _) => AuditActions.UserAdministratorRemoved,
+            (_, true, _) => AuditActions.UserPeopleManagerNamed,
+            (_, false, _) => AuditActions.UserPeopleManagerRemoved,
+            (_, _, true) => AuditActions.UserReactivated,
             _ => AuditActions.UserSuspended,
         }, key);
         return Results.Json(new { message = "Changed" });
@@ -257,7 +298,7 @@ internal static class PeopleEndpoints
             return NotFound();
         }
 
-        if (Refused(await people.DeleteAsync(key)) is { } refusal)
+        if (Refused(await people.DeleteAsync(ManagerOf(context)!, key)) is { } refusal)
         {
             return refusal;
         }
@@ -274,6 +315,11 @@ internal static class PeopleEndpoints
             return NotFound();
         }
 
+        if (OutOfReach(context, user) is { } outOfReach)
+        {
+            return outOfReach;
+        }
+
         await people.EndSessionsAsync(user);
         await RecordAsync(audit, context, AuditActions.UserSessionsEnded, key);
         return Results.NoContent();
@@ -287,12 +333,17 @@ internal static class PeopleEndpoints
             return NotFound();
         }
 
-        if (user.Suspended)
+        if (OutOfReach(context, user) is { } outOfReach)
         {
-            return Problems.Refuse(StatusCodes.Status409Conflict, "account_suspended", "Lift the suspension first: a suspended account cannot sign in with a new password.");
+            return outOfReach;
         }
 
-        if (!mail.Sends || EmailEndpoints.LinkBase(context, configuration, environment) is not { } baseUrl)
+        if (user.Suspended)
+        {
+            return SuspendedAccount();
+        }
+
+        if (!await mail.SendsAsync(context.RequestAborted) || EmailEndpoints.LinkBase(context, configuration, environment) is not { } baseUrl)
         {
             return Problems.Refuse(StatusCodes.Status409Conflict, "mail_unavailable", "This installation sends no mail, so it cannot send a password reset.");
         }
@@ -303,10 +354,79 @@ internal static class PeopleEndpoints
             : Problems.Refuse(StatusCodes.Status429TooManyRequests, "too_many_requests", "This person was sent several password reset mails lately. Try again later.");
     }
 
+    /// <summary>
+    /// Makes the link an administrator hands to someone who forgot their password where no mail is sent. Nothing about
+    /// the account changes until it is opened and a password is chosen with it.
+    /// </summary>
+    private static async Task<IResult> MakeRecoveryLinkAsync(string id, HttpContext context, People people, IMailSender mail, AuditTrail audit)
+    {
+        var me = ManagerOf(context)!;
+        if (!me.Administrator)
+        {
+            return AdministratorRequired();
+        }
+
+        if (context.Items[RecentItem] is not true)
+        {
+            return PasskeyEndpoints.StaleSignIn(context, "Sign in again to make a recovery link.");
+        }
+
+        if (!Guid.TryParse(id, out var key) || await people.FindAsync(key) is not { } user)
+        {
+            return NotFound();
+        }
+
+        if (user.Id == me.Id)
+        {
+            return Problems.Refuse(StatusCodes.Status409Conflict, "own_account", "Another administrator makes a recovery link for you. You can change your own password on the account screen.");
+        }
+
+        if (user.Suspended)
+        {
+            return SuspendedAccount();
+        }
+
+        if (await mail.SendsAsync(context.RequestAborted))
+        {
+            return MailAvailable();
+        }
+
+        if (SignUp.LinkBase(context) is not { } baseUrl)
+        {
+            return Problems.Refuse(StatusCodes.Status409Conflict, "links_unavailable", "This installation has no address for its screens (Authway:Ui:BaseUrl) to make a link with.");
+        }
+
+        var (link, expiresAt, refusal) = await EmailEndpoints.MakeRecoveryLinkAsync(context.RequestServices, user, me, baseUrl);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
+        await RecordAsync(audit, context, AuditActions.UserRecoveryLinkCreated, key);
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Json(
+            new { url = link, expires_at = expiresAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) },
+            statusCode: StatusCodes.Status201Created);
+    }
+
+    internal static IResult MailAvailable() =>
+        Problems.Refuse(StatusCodes.Status409Conflict, "mail_available", "This installation sends mail: a password reset goes to the person's own address.");
+
+    private static IResult SuspendedAccount() =>
+        Problems.Refuse(StatusCodes.Status409Conflict, "account_suspended", "Lift the suspension first: a suspended account cannot sign in with a new password.");
+
+    /// <summary>A people manager does nothing to an administrator's account: the smaller mark would reach the larger one.</summary>
+    private static IResult? OutOfReach(HttpContext context, ApplicationUser person) =>
+        person.Administrator && !ManagerOf(context)!.Administrator ? AdministratorsAccount() : null;
+
+    private static IResult AdministratorsAccount() =>
+        Problems.Refuse(StatusCodes.Status403Forbidden, "administrators_account", "This is an administrator's account. Only an administrator can change it.");
+
     private static Task RecordAsync(AuditTrail audit, HttpContext context, string action, Guid person)
     {
         var me = ManagerOf(context)!;
-        var severity = action is AuditActions.UserSuspended or AuditActions.UserSessionsEnded or AuditActions.UserDeleted ? AuditTrail.Warning : AuditTrail.Info;
+        var severity = action is AuditActions.UserSuspended or AuditActions.UserSessionsEnded or AuditActions.UserDeleted
+            or AuditActions.UserAdministratorNamed or AuditActions.UserAdministratorRemoved or AuditActions.UserRecoveryLinkCreated ? AuditTrail.Warning : AuditTrail.Info;
         return audit.RecordAsync(context, action, "user", person.ToString(), severity: severity, actorId: me.Id, actorEmail: me.Email);
     }
 
@@ -315,12 +435,21 @@ internal static class PeopleEndpoints
     private static IResult? Refused(PeopleChange change) => change switch
     {
         PeopleChange.NotFound => NotFound(),
+        PeopleChange.NotAllowed => Problems.Refuse(StatusCodes.Status403Forbidden, "people_manager_required", "Only a people manager of the organization can do this."),
+        PeopleChange.NotAdministrator => AdministratorRequired(),
+        PeopleChange.AdministratorsAccount => AdministratorsAccount(),
+        PeopleChange.LastAdministrator => Problems.Refuse(StatusCodes.Status409Conflict, "last_administrator", "This is the only active administrator. Name another first."),
         PeopleChange.LastManager => Problems.Refuse(StatusCodes.Status409Conflict, "last_people_manager", "This is the only active people manager. Name another first."),
         _ => null,
     };
 
-    private static Dictionary<string, object?> View(ApplicationUser user, bool last) =>
-        Row(user.Id, user.Email, user.DisplayName, user.Suspended ? Suspended : Active, user.PeopleManager, last, user.LastSignInAt, null);
+    private static Dictionary<string, object?> View(ApplicationUser user, bool last, Guid? lastAdministrator)
+    {
+        var row = Row(user.Id, user.Email, user.DisplayName, user.Suspended ? Suspended : Active, user.PeopleManager, last, user.LastSignInAt, null);
+        row["administrator"] = user.Administrator;
+        row["last_administrator"] = user.Id == lastAdministrator;
+        return row;
+    }
 
     private static Dictionary<string, object?> View(SignupRequest request) =>
         Row(request.Id, request.Email, request.Name, Waiting, manager: false, last: false, null, request.ExpiresAt);
@@ -336,6 +465,8 @@ internal static class PeopleEndpoints
         ["state"] = state,
         ["people_manager"] = manager,
         ["last_people_manager"] = last,
+        ["administrator"] = false,
+        ["last_administrator"] = false,
         ["last_login_at"] = lastSignIn?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
         ["expires_at"] = expires?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
     };

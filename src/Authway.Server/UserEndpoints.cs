@@ -314,6 +314,22 @@ internal static class UserEndpoints
             }
         }
 
+        // Whoever holds this key names the first administrator, and one more when none can sign in.
+        var wasAdministrator = user.Administrator;
+        if (body.Value.TryGetProperty("administrator", out var administrator))
+        {
+            if (administrator.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
+            {
+                return Refuse("invalid_request", "administrator is true or false.", "administrator");
+            }
+
+            user.Administrator = administrator.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (user.Administrator && user.AccountKind != AccountKinds.Person)
+            {
+                return Problems.Refuse(StatusCodes.Status409Conflict, "cannot_administer", "Only a person's account can be an administrator.", field: "administrator");
+            }
+        }
+
         var updated = await users.UpdateAsync(user);
         if (!updated.Succeeded)
         {
@@ -339,6 +355,18 @@ internal static class UserEndpoints
         if (user.PeopleManager != wasManager)
         {
             await audit.RecordAsync(context, user.PeopleManager ? AuditActions.UserPeopleManagerNamed : AuditActions.UserPeopleManagerRemoved, "user", user!.Id.ToString());
+        }
+
+        // Said again it is done again, as above; and neither a mark that comes back nor a lifted suspension brings a link of before with it.
+        if ((administrator.ValueKind != System.Text.Json.JsonValueKind.Undefined || active.ValueKind != System.Text.Json.JsonValueKind.Undefined)
+            && !(user.Administrator && wasAdministrator && !user.Suspended && !wasSuspended))
+        {
+            await people.SpendRecoveryLinksOfAsync(user.Id);
+        }
+
+        if (user.Administrator != wasAdministrator)
+        {
+            await audit.RecordAsync(context, user.Administrator ? AuditActions.UserAdministratorNamed : AuditActions.UserAdministratorRemoved, "user", user.Id.ToString(), severity: AuditTrail.Warning);
         }
 
         await audit.RecordAsync(context, AuditActions.UserUpdated, "user", user!.Id.ToString());
@@ -404,6 +432,7 @@ internal static class UserEndpoints
             ["email_verified"] = user.EmailConfirmed,
             ["account_kind"] = user.AccountKind,
             ["people_manager"] = user.PeopleManager,
+            ["administrator"] = user.Administrator,
             ["active"] = !user.Suspended,
             ["avatar_url"] = user.AvatarUrl ?? string.Empty,
             ["connections"] = Array.Empty<string>(),

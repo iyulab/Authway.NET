@@ -15,12 +15,21 @@ public class EmailToken
     /// <summary>The link lets the account's owner choose a new password.</summary>
     public const string PasswordReset = "password_reset";
 
+    /// <summary>
+    /// The link an administrator hands over where no mail is sent: whoever opens it chooses a new password, and every
+    /// other way in goes. It proves no address.
+    /// </summary>
+    public const string Recovery = "recovery";
+
+    /// <summary>The longest <see cref="MadeBy"/>.</summary>
+    public const int MadeByMaxLength = 320;
+
     public Guid Id { get; set; }
 
     /// <summary>The account the link was sent for.</summary>
     public Guid UserId { get; set; }
 
-    /// <summary><see cref="Verification"/> or <see cref="PasswordReset"/>.</summary>
+    /// <summary><see cref="Verification"/>, <see cref="PasswordReset"/> or <see cref="Recovery"/>.</summary>
     public required string Purpose { get; set; }
 
     /// <summary>The SHA-256 of the link's token, in hexadecimal.</summary>
@@ -32,4 +41,10 @@ public class EmailToken
 
     /// <summary>When the link did what it is for; a link that has is spent.</summary>
     public DateTimeOffset? UsedAt { get; set; }
+
+    /// <summary>The administrator who made a <see cref="Recovery"/> link; none for a link that was mailed.</summary>
+    public Guid? MadeById { get; set; }
+
+    /// <summary>What that administrator was called then, for the person the link was made for.</summary>
+    public string? MadeBy { get; set; }
 }

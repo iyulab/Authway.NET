@@ -44,8 +44,7 @@ internal static class UserToken
             return (null, null, Unauthorized());
         }
 
-        if (ClientOf(principal!) is not { } clientId || await applications.FindByClientIdAsync(clientId) is not { } application
-            || !await applications.IsAccountScreenAsync(application))
+        if (!await applications.IsAccountScreenTokenAsync(principal!))
         {
             return (null, null, Problems.Refuse(StatusCodes.Status403Forbidden, "account_application_required",
                 "This is done on the account screen, with a token issued to it."));
@@ -53,6 +52,11 @@ internal static class UserToken
 
         return (user, principal, null);
     }
+
+    /// <summary>Whether the token was issued to the account screen.</summary>
+    public static async Task<bool> IsAccountScreenTokenAsync(this IOpenIddictApplicationManager applications, ClaimsPrincipal principal) =>
+        ClientOf(principal) is { } clientId && await applications.FindByClientIdAsync(clientId) is { } application
+        && await applications.IsAccountScreenAsync(application);
 
     /// <summary>The application the token was issued to.</summary>
     public static string? ClientOf(ClaimsPrincipal principal) => principal.GetClaim(Claims.ClientId) ?? principal.GetPresenters().FirstOrDefault();

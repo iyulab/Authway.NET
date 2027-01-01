@@ -64,7 +64,7 @@ internal static class UserInfoEndpoint
             claims[RolesTold.Claim] = roles.Keys;
         }
 
-        if (user.PeopleManager)
+        if (user.ManagesPeople)
         {
             claims[Identities.PeopleManager] = true;
         }

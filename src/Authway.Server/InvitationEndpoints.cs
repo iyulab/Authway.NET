@@ -232,6 +232,7 @@ internal static partial class InvitationEndpoints
         var mail = services.GetRequiredService<IMailSender>();
         var configuration = services.GetRequiredService<IConfiguration>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var sends = await mail.SendsAsync(context.RequestAborted);
         var token = NewToken();
         var invitation = new Invitation
         {
@@ -244,7 +245,7 @@ internal static partial class InvitationEndpoints
             InviterName = PeopleEndpoints.ManagerOf(context) is { } manager ? manager.DisplayName ?? manager.Email! : SystemInviter,
             ClientId = NullIfEmpty(clientId),
             TokenHash = Hash(token),
-            HandedOver = !mail.Sends,
+            HandedOver = !sends,
             Status = Invitation.Pending,
             ExpiresAt = now + Lifetime,
             CreatedAt = now,
@@ -260,7 +261,7 @@ internal static partial class InvitationEndpoints
         {
             ["invitation"] = await ToJsonAsync(applications, invitation, await services.GetRequiredService<InstallationSettings>().NameAsync(), now),
         };
-        if (!mail.Sends)
+        if (!sends)
         {
             HandOver(created, AcceptLink(context, configuration, token), "Invitation created.");
         }
@@ -325,11 +326,12 @@ internal static partial class InvitationEndpoints
         invitation!.TokenHash = Hash(token);
         invitation.ExpiresAt = now + Lifetime;
         invitation.UpdatedAt = now;
-        invitation.HandedOver = !mail.Sends;
+        var sends = await mail.SendsAsync(context.RequestAborted);
+        invitation.HandedOver = !sends;
         await db.SaveChangesAsync();
         await RecordAsync(audit, context, AuditActions.InvitationResent, invitation);
 
-        if (!mail.Sends)
+        if (!sends)
         {
             var resent = new Dictionary<string, object>();
             HandOver(resent, AcceptLink(context, configuration, token), "A new link was made.");

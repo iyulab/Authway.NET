@@ -27,12 +27,13 @@ The server reads its settings from configuration (environment variables use `__`
 | `Authway:Admin:ApiKey` | The administration key, sent as a bearer token to `/api/v1/*` administration calls. Without it nothing is administered (`503 admin_api_not_configured`). |
 | `Authway:Ui:Directory` | The build of the sign-in screens, served from the same address. |
 | `Authway:Ui:BaseUrl` | The address of the sign-in screens when it is not the one the server is asked at; emailed links point at it. Outside development it must be set for the verification and password-reset mails to be sent: a link never goes to the address a request names. |
-| `Authway:Mail:Smtp:Host`, `Port`, `User`, `Password`, `Tls` | The mail server. Without a host no mail is sent, and a call that wants mail says so; an invitation is then answered with its link (`accept_url`, shown once in the console) for the administrator to hand over. |
+| `Authway:Mail:Smtp:Host`, `Port`, `User`, `Password`, `Tls` | The mail server. With `Tls` the connection is encrypted: from the first byte at port 465, by STARTTLS at any other. The server signs in with `PLAIN` or `LOGIN`. An administrator of the company can choose another mail server, or none, on the settings page, and what they chose wins. Without a host no mail is sent, and a call that wants mail says so; an invitation is then answered with its link (`accept_url`, shown once in the console) for the administrator to hand over. |
 | `Authway:Mail:From` | The sender's address. |
 | `Authway:Signup:Domains` | The company's email domains, separated by commas (`example.com,example.co.kr`). A person with an address in one signs up by themselves: they ask for a link at the sign-in screen, and following it proves the address and asks for a password. Nobody has to approve it unless an administrator turns `signup_approval` to `admin`: the link then asks for a name only, and an administrator or a people manager approves or refuses each person ([how](https://github.com/iyulab/Authway/blob/main/docs/FEATURES.md#approving-who-signs-up)). To keep a person out, suspend the account rather than delete it, as they could sign up again. Everyone else is invited by an administrator, as is everyone when no domain is named or the installation sends no mail. An administrator can change this in the console (`allowed_domains`, `signup_mode`, `signup_approval`, `invite_scope` of the tenant's settings; `signup_contact` names whom to ask for an invitation where nobody signs up by themselves). There is no sign-in with outside providers. |
 | `Authway:Limits:SignInPerMinute` | How often one address may answer a sign-in, and give wrong credentials of a client where an application asks with its own, in a minute (default 60). |
 | `Authway:Limits:MailRequestsPer15Minutes` | How often one address may ask for a verification or password-reset message (default 20). An account is also sent at most three of a kind in 15 minutes, whoever asks. |
 | `Authway:Limits:InvitationsPerHour` | How many invitations one address may send or resend in an hour from the people page (default 100). |
+| `Authway:Limits:MailTriesPer15Minutes` | How often the settings page may have the server try a mail server in 15 minutes (default 10). |
 | `Authway:TestAccounts:Enabled` | `true` offers [accounts for trying applications](https://github.com/iyulab/Authway/blob/main/docs/api/test-accounts.md) on the sign-in screen: anyone who reaches it can choose one, without a password. Default `false`. Only for the environments `Development` and `Staging` (`ASPNETCORE_ENVIRONMENT`); in any other the server does not start with it. |
 | `Authway:Proxy:ForwardedHeaders` | `true` when a reverse proxy that ends TLS (IIS, a load balancer, an ingress) sits in front: the server then takes the address the person used from `X-Forwarded-Proto`, `-Host` and `-For`, so the issuer and the redirects name that address and the server answers over the https the person used. Default `false`. |
 | `Authway:Proxy:KnownProxies`, `Authway:Proxy:KnownNetworks` | The proxies to believe, as addresses and as networks (`10.0.0.0/8`). Anyone can send those headers, so they are read only from these; with neither list, only a proxy on the same machine is believed. |
@@ -47,6 +48,22 @@ earliest; nothing has to be scheduled on the database.
 
 An installation is one tenant. What it does not offer is said by `GET /api/v1/capabilities`, and a call for
 something it does not offer is refused with the code the contract names.
+
+## Administrators
+
+The company that runs the installation changes its name, its mail, how new people get in and who the administrators
+are by itself, on the page `/settings` of the sign-in screens ([what it
+decides](https://github.com/iyulab/Authway/blob/main/docs/api/account.md#the-settings-of-an-installation)). Name the
+first administrator with the administration key once they have an account, and another one the same way should none of
+them be able to sign in:
+
+```bash
+curl -X PUT "$AUTHWAY/api/v1/users/$ID" -H "Authorization: Bearer $ADMIN_KEY" \
+  -H "Content-Type: application/json" -d '{"administrator": true}'
+```
+
+The password of a mail server entered there is stored encrypted with [the server's keys](#the-servers-keys). When those
+keys are made anew it cannot be read any more: no mail is sent until an administrator enters it again.
 
 ## Hosting
 

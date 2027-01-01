@@ -13,13 +13,26 @@ internal enum PeopleChange
     /// <summary>The account is no person's here, or is gone.</summary>
     NotFound,
 
-    /// <summary>It would have left the installation without an active people manager.</summary>
+    /// <summary>Who asks lost, meanwhile, what it takes to do this.</summary>
+    NotAllowed,
+
+    /// <summary>Only an administrator does this, and who asks is none, or no longer one.</summary>
+    NotAdministrator,
+
+    /// <summary>It would have left the installation without anyone active who looks after its people.</summary>
     LastManager,
+
+    /// <summary>It would have left the installation without an active administrator.</summary>
+    LastAdministrator,
+
+    /// <summary>The account is an administrator's, and who asks is a people manager.</summary>
+    AdministratorsAccount,
 }
 
 /// <summary>
-/// The installation's people as a people manager looks after them: suspending, removing and naming managers, with
-/// the last active manager kept. An administrator is not held to that rule; the parts they share are here as well.
+/// The installation's people as those who look after them see them: suspending, removing, naming people managers and
+/// administrators, with the last active one of each kept and an administrator's account out of a people manager's
+/// reach. Whoever holds the administration key is held to neither; the parts they share are here as well.
 /// </summary>
 internal sealed class People(
     AuthwayDbContext db,
@@ -37,18 +50,22 @@ internal sealed class People(
     public async Task<ApplicationUser?> FindAsync(Guid id) =>
         await users.FindByIdAsync(id.ToString()) is { AccountKind: AccountKinds.Person } user ? user : null;
 
-    /// <summary>Whether someone other than the account is an active people manager.</summary>
-    public Task<bool> AnotherManagesAsync(Guid id) => db.Users.AnyAsync(u => u.PeopleManager && !u.Suspended && u.Id != id);
+    /// <summary>Whether someone other than the account actively looks after the people.</summary>
+    public Task<bool> AnotherManagesAsync(Guid id) => db.Users.AnyAsync(u => (u.PeopleManager || u.Administrator) && !u.Suspended && u.Id != id);
+
+    /// <summary>Whether someone other than the account is an active administrator.</summary>
+    public Task<bool> AnotherAdministersAsync(Guid id) => db.Users.AnyAsync(u => u.Administrator && !u.Suspended && u.Id != id);
 
     /// <summary>Keeps when the account signed in.</summary>
     public Task SignedInAsync(Guid id, DateTimeOffset at) =>
         db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(set => set.SetProperty(u => u.LastSignInAt, at));
 
-    /// <summary>Suspends a person, or lifts the suspension.</summary>
-    public Task<PeopleChange> SetSuspendedAsync(Guid id, bool suspended) => ChangeAsync(id, takesAway: suspended, async user =>
+    /// <summary>Suspends a person, or lifts the suspension; no recovery link they made before is good afterwards.</summary>
+    public Task<PeopleChange> SetSuspendedAsync(ApplicationUser by, Guid id, bool suspended) => ChangeAsync(by, id, suspended ? Takes.Account : Takes.Nothing, async user =>
     {
         user.Suspended = suspended;
         Check(await users.UpdateAsync(user));
+        await SpendRecoveryLinksOfAsync(id);
         if (suspended)
         {
             await EndSessionsAsync(user);
@@ -56,19 +73,47 @@ internal sealed class People(
     });
 
     /// <summary>Names a person a people manager, or no longer one.</summary>
-    public Task<PeopleChange> SetManagerAsync(Guid id, bool manager) => ChangeAsync(id, takesAway: !manager, async user =>
+    public Task<PeopleChange> SetManagerAsync(ApplicationUser by, Guid id, bool manager) => ChangeAsync(by, id, manager ? Takes.Nothing : Takes.ManagerMark, async user =>
     {
         user.PeopleManager = manager;
         Check(await users.UpdateAsync(user));
     });
 
+    /// <summary>Names a person an administrator, or no longer one; no recovery link they made before is good afterwards.</summary>
+    public Task<PeopleChange> SetAdministratorAsync(ApplicationUser by, Guid id, bool administrator) => ChangeAsync(by, id, administrator ? Takes.Nothing : Takes.AdministratorMark, administrators: true, change: async user =>
+    {
+        user.Administrator = administrator;
+        Check(await users.UpdateAsync(user));
+        await SpendRecoveryLinksOfAsync(id);
+    });
+
+    /// <summary>
+    /// Whether the account is an active administrator still, asked in the transaction of what it is about to do: until
+    /// that ends, nobody takes the mark away or suspends them.
+    /// </summary>
+    /// <param name="also">An account the transaction goes on to change: its row is taken first, as every change to a person does.</param>
+    public async Task<bool> AdministersNowAsync(Guid? id, Guid? also = null)
+    {
+        await HoldManagersAsync(also);
+        return await db.Users.AnyAsync(u => u.Id == id && u.Administrator && !u.Suspended);
+    }
+
+    /// <summary>Locks the rows of all who look after the installation, and of one more account.</summary>
+    private Task<int> HoldManagersAsync(Guid? also) =>
+        db.Users.Where(u => u.PeopleManager || u.Administrator || u.Id == also).ExecuteUpdateAsync(set => set.SetProperty(u => u.PeopleManager, u => u.PeopleManager));
+
+    /// <summary>The recovery links an administrator made that nobody used, spent.</summary>
+    public Task SpendRecoveryLinksOfAsync(Guid administrator) =>
+        EmailEndpoints.EndAsync(db.EmailTokens.Where(t => t.MadeById == administrator && t.Purpose == EmailToken.Recovery));
+
     /// <summary>Deletes a person's account.</summary>
-    public Task<PeopleChange> DeleteAsync(Guid id) => ChangeAsync(id, takesAway: true, async user => Check(await RemoveAsync(user)));
+    public Task<PeopleChange> DeleteAsync(ApplicationUser by, Guid id) => ChangeAsync(by, id, Takes.Account, async user => Check(await RemoveAsync(user)));
 
     /// <summary>Deletes the account; what the person was given stops working with it.</summary>
     public async Task<IdentityResult> RemoveAsync(ApplicationUser user)
     {
         await tickets.ForgetAsync(user.Id);
+        await SpendRecoveryLinksOfAsync(user.Id);
         var subject = user.Id.ToString();
         await tokens.RevokeBySubjectAsync(subject);
         await authorizations.RevokeBySubjectAsync(subject);
@@ -106,17 +151,33 @@ internal sealed class People(
         await authorizations.RevokeBySubjectAsync(subject);
     }
 
+    /// <summary>What a change takes away from the account, which the last of those who have it is kept from.</summary>
+    private enum Takes
+    {
+        Nothing,
+        ManagerMark,
+        AdministratorMark,
+        Account,
+    }
+
     /// <summary>
-    /// Makes one change to a person, all of it or none. Changes that could take a manager away wait for one another:
-    /// each first locks every manager's row, so of two managers removing each other at once the second sees what the
-    /// first did.
+    /// Makes one change to a person, all of it or none. Changes that could take away someone who looks after the
+    /// installation wait for one another: each first locks the rows of all of them, so of two removing each other at
+    /// once the second sees what the first did, and may no longer do it.
     /// </summary>
-    private async Task<PeopleChange> ChangeAsync(Guid id, bool takesAway, Func<ApplicationUser, Task> change)
+    private async Task<PeopleChange> ChangeAsync(ApplicationUser by, Guid id, Takes takes, Func<ApplicationUser, Task> change, bool administrators = false)
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
-        if (takesAway)
+        await HoldManagersAsync(id);
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == by.Id) is not { Suspended: false, ManagesPeople: true } asks)
         {
-            await db.Users.Where(u => u.PeopleManager).ExecuteUpdateAsync(set => set.SetProperty(u => u.PeopleManager, true));
+            return PeopleChange.NotAllowed;
+        }
+
+        // Asked again: the mark may have been taken away since the call was let in.
+        if (administrators && !asks.Administrator)
+        {
+            return PeopleChange.NotAdministrator;
         }
 
         if (await FindAsync(id) is not { } user)
@@ -131,9 +192,29 @@ internal sealed class People(
             return PeopleChange.NotFound;
         }
 
-        if (takesAway && user.PeopleManager && !user.Suspended && !await AnotherManagesAsync(id))
+        if (user.Administrator && !asks.Administrator)
         {
-            return PeopleChange.LastManager;
+            return PeopleChange.AdministratorsAccount;
+        }
+
+        if (!user.Suspended)
+        {
+            if (user.Administrator && takes is Takes.Account or Takes.AdministratorMark && !await AnotherAdministersAsync(id))
+            {
+                return PeopleChange.LastAdministrator;
+            }
+
+            var managesAfter = takes switch
+            {
+                Takes.ManagerMark => user.Administrator,
+                Takes.AdministratorMark => user.PeopleManager,
+                Takes.Account => false,
+                _ => user.ManagesPeople,
+            };
+            if (user.ManagesPeople && !managesAfter && !await AnotherManagesAsync(id))
+            {
+                return PeopleChange.LastManager;
+            }
         }
 
         await change(user);

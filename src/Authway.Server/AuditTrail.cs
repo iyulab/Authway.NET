@@ -30,6 +30,10 @@ internal static class AuditActions
     public const string UserPasskeyRevoked = "user.passkey_revoked";
     public const string UserPeopleManagerNamed = "user.people_manager_named";
     public const string UserPeopleManagerRemoved = "user.people_manager_removed";
+    public const string UserAdministratorNamed = "user.administrator_named";
+    public const string UserAdministratorRemoved = "user.administrator_removed";
+    public const string UserRecoveryLinkCreated = "user.recovery_link_created";
+    public const string UserRecovered = "user.recovered";
     public const string UserTestAccountDescribed = "user.test_account_described";
     public const string GroupCreated = "group.created";
     public const string GroupUpdated = "group.updated";
@@ -50,6 +54,9 @@ internal static class AuditActions
     public const string SignupRequested = "signup.requested";
     public const string SignupRefused = "signup.refused";
     public const string TenantUpdated = "tenant.updated";
+    public const string InstallationNameChanged = "installation.name_changed";
+    public const string InstallationMailChanged = "installation.mail_changed";
+    public const string InstallationSignupChanged = "installation.signup_changed";
     public const string UserReactivated = "user.reactivated";
     public const string ClientCreated = "client.created";
     public const string ClientUpdated = "client.updated";
@@ -80,6 +87,10 @@ internal static class AuditActions
         (UserReactivated, "User account suspension lifted by an administrator"),
         (UserPeopleManagerNamed, "User named a people manager"),
         (UserPeopleManagerRemoved, "User no longer a people manager"),
+        (UserAdministratorNamed, "User named an administrator of the installation"),
+        (UserAdministratorRemoved, "User no longer an administrator of the installation"),
+        (UserRecoveryLinkCreated, "Recovery link made by an administrator"),
+        (UserRecovered, "Password chosen with a recovery link, which removed every other way in"),
         (UserTestAccountDescribed, "Test account created or described by an administrator"),
         (GroupCreated, "Group created"),
         (GroupUpdated, "Group renamed or described"),
@@ -99,6 +110,9 @@ internal static class AuditActions
         (InvitationRevoked, "Invitation revoked"),
         (SignupRequested, "Person who proved their address asked for an account"),
         (SignupRefused, "Sign-up request refused"),
+        (InstallationNameChanged, "Name of the organization changed on the settings page"),
+        (InstallationMailChanged, "Where the installation's mail goes out changed on the settings page"),
+        (InstallationSignupChanged, "How people get in changed on the settings page"),
         (ClientCreated, "OAuth client created"),
         (ClientUpdated, "OAuth client updated"),
         (ClientDeleted, "OAuth client deleted"),

@@ -17,7 +17,7 @@ internal static class Identities
     /// <summary>The claim that says an account is one a program operates; absent for a person's.</summary>
     public const string AccountKind = "account_kind";
 
-    /// <summary>The claim that says a person manages the installation's people, for an application to show the people page's link; absent for anyone else.</summary>
+    /// <summary>The claim that says a person manages the installation's people, as their manager or as an administrator, for an application to show the people page's link; absent for anyone else.</summary>
     public const string PeopleManager = "people_manager";
 
     /// <summary>How a person signs in with a password, as <c>amr</c> names it.</summary>
@@ -57,7 +57,7 @@ internal static class Identities
             identity.SetClaim(AccountKind, AccountKinds.Automation);
         }
 
-        if (user.PeopleManager)
+        if (user.ManagesPeople)
         {
             identity.SetClaim(PeopleManager, true);
         }

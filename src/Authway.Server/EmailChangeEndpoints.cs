@@ -42,8 +42,8 @@ internal static partial class EmailChangeEndpoints
     /// Whether addresses can be changed here. The new one is proved, and the old one told, by mail: without mail, or an
     /// address for the link in it, they cannot.
     /// </summary>
-    public static bool Offered(HttpContext context) =>
-        context.RequestServices.GetRequiredService<IMailSender>().Sends && SignUp.LinkBase(context) is not null;
+    public static async Task<bool> OfferedAsync(HttpContext context) =>
+        SignUp.LinkBase(context) is not null && await context.RequestServices.GetRequiredService<IMailSender>().SendsAsync(context.RequestAborted);
 
     private static IResult Unavailable() =>
         Problems.Refuse(StatusCodes.Status404NotFound, "email_change_unavailable", "Addresses cannot be changed on this server: it sends no mail.");
@@ -52,7 +52,7 @@ internal static partial class EmailChangeEndpoints
     private static async Task<(ApplicationUser? User, string Session, IResult? Refusal)> AccountAsync(
         HttpContext context, UserManager<ApplicationUser> users, IOpenIddictApplicationManager applications, bool needRecent)
     {
-        if (!Offered(context))
+        if (!await OfferedAsync(context))
         {
             return (null, string.Empty, Unavailable());
         }
@@ -290,7 +290,7 @@ internal static partial class EmailChangeEndpoints
 
     private static async Task<(ApplicationUser? User, IResult? Refusal)> NamedAsync(string id, HttpContext context, UserManager<ApplicationUser> users)
     {
-        if (!Offered(context))
+        if (!await OfferedAsync(context))
         {
             return (null, Unavailable());
         }

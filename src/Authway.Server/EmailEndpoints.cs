@@ -24,6 +24,7 @@ internal static partial class EmailEndpoints
     private static readonly TimeSpan MailWindow = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan VerificationLifetime = TimeSpan.FromHours(6);
     private static readonly TimeSpan ResetLifetime = TimeSpan.FromHours(1);
+    private static readonly TimeSpan RecoveryLifetime = TimeSpan.FromHours(24);
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -177,8 +178,45 @@ internal static partial class EmailEndpoints
             Purpose = purpose,
             TokenHash = InvitationEndpoints.Hash(token),
             CreatedAt = now,
-            ExpiresAt = now + (purpose == EmailToken.Verification ? VerificationLifetime : ResetLifetime),
+            ExpiresAt = now + purpose switch
+            {
+                EmailToken.Verification => VerificationLifetime,
+                EmailToken.Recovery => RecoveryLifetime,
+                _ => ResetLifetime,
+            },
         }, token);
+    }
+
+    /// <summary>
+    /// Makes the link with which a person whom no mail can reach chooses a new password, for the administrator who hands
+    /// it over. It replaces the one made before: of two links one works, the later. None is made when, meanwhile, the
+    /// administrator stopped being one or the installation began to send mail.
+    /// </summary>
+    internal static async Task<(string? Url, DateTimeOffset ExpiresAt, IResult? Refusal)> MakeRecoveryLinkAsync(IServiceProvider services, ApplicationUser account, ApplicationUser administrator, string baseUrl)
+    {
+        var db = services.GetRequiredService<AuthwayDbContext>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var (link, token) = NewLink(account.Id, EmailToken.Recovery, now);
+        link.MadeById = administrator.Id;
+        link.MadeBy = administrator.DisplayName is { Length: <= EmailToken.MadeByMaxLength } name ? name : administrator.Email;
+        var (_, refusal) = await services.GetRequiredService<Groups>().ChangeAsync<bool>(async () =>
+        {
+            if (await services.GetRequiredService<IMailSender>().SendsAsync())
+            {
+                return (false, PeopleEndpoints.MailAvailable());
+            }
+
+            if (!await services.GetRequiredService<People>().AdministersNowAsync(administrator.Id))
+            {
+                return (false, PeopleEndpoints.AdministratorRequired());
+            }
+
+            await EndAsync(db.EmailTokens.Where(t => t.UserId == account.Id && t.Purpose == EmailToken.Recovery));
+            db.EmailTokens.Add(link);
+            await db.SaveChangesAsync();
+            return (true, null);
+        });
+        return refusal is null ? ($"{baseUrl}/reset-password?token={Uri.EscapeDataString(token)}", link.ExpiresAt, null) : (null, default, refusal);
     }
 
     /// <summary>The ways in, other than the password, left by whoever used an account before anyone proved its address.</summary>
@@ -191,11 +229,24 @@ internal static partial class EmailEndpoints
     [LoggerMessage(Level = LogLevel.Error, Message = "No link is mailed: Authway:Ui:BaseUrl is not set, and a link must not go to the address a request names")]
     internal static partial void NoLinkBase(ILogger logger);
 
-    /// <summary>The reset links of an account that can still be used, spent: a password chosen makes the ones asked for before it moot.</summary>
-    internal static Task SpendResetLinksAsync(AuthwayDbContext db, Guid userId, DateTimeOffset now) =>
-        db.EmailTokens
+    /// <summary>
+    /// The links of an account that could still choose a password, spent: a password chosen makes the ones from before it
+    /// moot. A recovery link runs out rather than counts as used, which the person is shown.
+    /// </summary>
+    internal static async Task SpendResetLinksAsync(AuthwayDbContext db, Guid userId, DateTimeOffset now)
+    {
+        await db.EmailTokens
             .Where(t => t.UserId == userId && t.Purpose == EmailToken.PasswordReset && t.UsedAt == null)
             .ExecuteUpdateAsync(set => set.SetProperty(t => t.UsedAt, now));
+        await EndAsync(db.EmailTokens.Where(t => t.UserId == userId && t.Purpose == EmailToken.Recovery));
+    }
+
+    /// <summary>
+    /// Ends the links nobody used. They ran out when they were made, and not now: whoever is answering to one at this
+    /// moment read the clock a little earlier.
+    /// </summary>
+    internal static Task EndAsync(IQueryable<EmailToken> links) =>
+        links.Where(t => t.UsedAt == null && t.ExpiresAt > t.CreatedAt).ExecuteUpdateAsync(set => set.SetProperty(t => t.ExpiresAt, t => t.CreatedAt));
 
     private static async Task<IResult> VerifyAsync(
         HttpContext context,
@@ -279,7 +330,7 @@ internal static partial class EmailEndpoints
             return Refuse("invalid_request", "Token is required");
         }
 
-        var (_, _, refusal) = await ResolveResetAsync(db, users, token, time.GetUtcNow());
+        var (link, _, refusal) = await ResolveResetAsync(context, db, users, token, time.GetUtcNow());
         if (refusal is not null)
         {
             return refusal;
@@ -290,6 +341,8 @@ internal static partial class EmailEndpoints
             ["valid"] = true,
             ["message"] = "Reset token is valid",
             ["password_min_length"] = InvitationPublicEndpoints.PasswordMinLength,
+            // Made by an administrator: it removes the other ways in, which the screen says first.
+            ["recovery"] = link!.Purpose == EmailToken.Recovery,
         });
     }
 
@@ -300,6 +353,7 @@ internal static partial class EmailEndpoints
         IOpenIddictTokenManager tokens,
         IOpenIddictAuthorizationManager authorizations,
         TimeProvider time,
+        People people,
         AuditTrail audit)
     {
         var (body, bad) = await ReadBodyAsync(context.Request);
@@ -315,7 +369,7 @@ internal static partial class EmailEndpoints
 
         var password = String(body.Value, "new_password") ?? string.Empty;
         var now = time.GetUtcNow();
-        var (link, account, refusal) = await ResolveResetAsync(db, users, token, now);
+        var (link, account, refusal) = await ResolveResetAsync(context, db, users, token, now);
         if (refusal is not null)
         {
             return refusal;
@@ -331,45 +385,70 @@ internal static partial class EmailEndpoints
                 extra: new Dictionary<string, object> { ["min_length"] = InvitationPublicEndpoints.PasswordMinLength });
         }
 
-        // The link is spent first, in one statement that only an unused, unexpired one satisfies, so that two
-        // answers to the same link choose one password.
-        var claimed = await db.EmailTokens
-            .Where(t => t.Id == link!.Id && t.UsedAt == null && t.ExpiresAt > now)
-            .ExecuteUpdateAsync(set => set.SetProperty(t => t.UsedAt, now));
-        if (claimed == 0)
+        // All of it or none: a password must not be chosen with the ways in it was to close left open.
+        var recovery = link!.Purpose == EmailToken.Recovery;
+        var subject = account!.Id.ToString();
+        var closes = recovery || (!account.EmailConfirmed && account.AccountKind != AccountKinds.Automation);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
         {
-            return Refuse("token_expired", "Reset token is invalid or has expired");
+            // The link is the administrator's word, good while they are one. Either way the account's row is taken first.
+            if (!await people.AdministersNowAsync(link.MadeById, also: account.Id) && recovery)
+            {
+                return Refuse("token_expired", "Reset token is invalid or has expired");
+            }
+
+            // The link is spent first, in one statement that only an unused, unexpired one satisfies, so that two
+            // answers to the same link choose one password.
+            var claimed = await db.EmailTokens
+                .Where(t => t.Id == link.Id && t.UsedAt == null && t.ExpiresAt > now)
+                .ExecuteUpdateAsync(set => set.SetProperty(t => t.UsedAt, now));
+            if (claimed == 0)
+            {
+                return Refuse("token_expired", "Reset token is invalid or has expired");
+            }
+
+            var changed = await users.ResetPasswordAsync(account, await users.GeneratePasswordResetTokenAsync(account), password);
+            if (changed.Errors.FirstOrDefault(e => e.Code != nameof(IdentityErrorDescriber.ConcurrencyFailure)) is { } unfit)
+            {
+                return Refuse("password_too_short", unfit.Description, "new_password");
+            }
+
+            // Every other link asked for before this password was chosen is moot.
+            await SpendResetLinksAsync(db, account.Id, now);
+
+            // The link reached the account's address: using it proves the address as a verification mail would. When
+            // nobody had proved it before, whoever used the account until now may be someone else: no passkey of
+            // theirs stays, and no sign-in ticket. A program's account is not the mailbox's to take: the password
+            // signs no one in to it, and its tickets stay.
+            // A link an administrator handed over removes the other ways in as well, and proves no address: whoever
+            // opened it may not be its owner.
+            if (closes)
+            {
+                await RemoveEarlierWaysInAsync(db, account.Id);
+                account.EmailConfirmed = !recovery;
+                changed = changed.Succeeded ? await users.UpdateSecurityStampAsync(account) : changed;
+            }
+
+            if (!changed.Succeeded)
+            {
+                // Someone changed the account at the same moment. The link stays good.
+                return Problems.Refuse(StatusCodes.Status500InternalServerError, "internal_error", "Failed to update user status");
+            }
+
+            // Whoever held the account's sessions may not know the new password: they end (the security stamp changed
+            // with the password), and what the account was given is revoked.
+            await tokens.RevokeBySubjectAsync(subject);
+            await authorizations.RevokeBySubjectAsync(subject);
+            await transaction.CommitAsync();
         }
 
-        var changed = await users.ResetPasswordAsync(account!, await users.GeneratePasswordResetTokenAsync(account!), password);
-        if (!changed.Succeeded)
+        if (closes)
         {
-            // The link was not used up by a password that was not chosen.
-            await db.EmailTokens.Where(t => t.Id == link!.Id).ExecuteUpdateAsync(set => set.SetProperty(t => t.UsedAt, (DateTimeOffset?)null));
-            return Refuse("password_too_short", changed.Errors.FirstOrDefault()?.Description ?? "The password cannot be used.", "new_password");
-        }
-
-        // Every other link asked for before this password was chosen is moot.
-        await SpendResetLinksAsync(db, account!.Id, now);
-
-        // The link reached the account's address: using it proves the address as a verification mail would. When
-        // nobody had proved it before, whoever used the account until now may be someone else: no passkey of
-        // theirs stays, and no sign-in ticket. A program's account is not the mailbox's to take: the password
-        // signs no one in to it, and its tickets stay.
-        if (!account.EmailConfirmed && account.AccountKind != AccountKinds.Automation)
-        {
+            // A session that was still good until now may have added a way in meanwhile.
             await RemoveEarlierWaysInAsync(db, account.Id);
-            account.EmailConfirmed = true;
-            await users.UpdateSecurityStampAsync(account);
         }
 
-        // Whoever held the account's sessions may not know the new password: they end (the security stamp changed
-        // with the password), and what the account was given is revoked.
-        var subject = account.Id.ToString();
-        await tokens.RevokeBySubjectAsync(subject);
-        await authorizations.RevokeBySubjectAsync(subject);
-
-        await audit.RecordAsync(context, AuditActions.UserPasswordReset, "user", subject, actorId: account.Id, actorEmail: account.Email);
+        await audit.RecordAsync(context, recovery ? AuditActions.UserRecovered : AuditActions.UserPasswordReset, "user", subject, actorId: account.Id, actorEmail: account.Email);
         return Results.Json(new { message = "Password reset successfully" });
     }
 
@@ -378,9 +457,9 @@ internal static partial class EmailEndpoints
     /// or expired, or one for an account an administrator has suspended since (it proves the address, so it is
     /// told why, as signing in is).
     /// </summary>
-    private static async Task<(EmailToken? Link, ApplicationUser? Account, IResult? Refusal)> ResolveResetAsync(AuthwayDbContext db, UserManager<ApplicationUser> users, string token, DateTimeOffset now)
+    private static async Task<(EmailToken? Link, ApplicationUser? Account, IResult? Refusal)> ResolveResetAsync(HttpContext context, AuthwayDbContext db, UserManager<ApplicationUser> users, string token, DateTimeOffset now)
     {
-        var link = await FindAsync(db, token, EmailToken.PasswordReset);
+        var link = await FindAsync(db, token, EmailToken.PasswordReset) ?? await FindAsync(db, token, EmailToken.Recovery);
         if (link is null)
         {
             return (null, null, Refuse("invalid_token", "Invalid or expired reset token"));
@@ -395,6 +474,14 @@ internal static partial class EmailEndpoints
         if (account is null || account.AccountKind == AccountKinds.Test)
         {
             return (null, null, Refuse("invalid_token", "Invalid or expired reset token"));
+        }
+
+        // Whatever became of the administrator who made it, and however; or mail is sent now, by the server's configuration.
+        if (link.Purpose == EmailToken.Recovery
+            && (!await db.Users.AnyAsync(u => u.Id == link.MadeById && u.Administrator && !u.Suspended)
+                || await context.RequestServices.GetRequiredService<IMailSender>().SendsAsync(context.RequestAborted)))
+        {
+            return (null, null, Refuse("token_expired", "Reset token is invalid or has expired"));
         }
 
         return account.Suspended

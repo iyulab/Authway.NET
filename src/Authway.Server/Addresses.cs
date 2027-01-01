@@ -220,7 +220,7 @@ internal sealed partial class Addresses(
     /// </summary>
     public async Task TellAsync(string? baseUrl, CancellationToken cancellation)
     {
-        while (mail.Sends)
+        while (await mail.SendsAsync(cancellation))
         {
             var now = time.GetUtcNow();
             var from = now - Held;

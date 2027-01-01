@@ -29,6 +29,15 @@ public class ApplicationUser : IdentityUser<Guid>
     /// <summary>The person invites, suspends and removes the installation's other people, on the people page.</summary>
     public bool PeopleManager { get; set; }
 
+    /// <summary>
+    /// The person decides the installation's settings — where its mail goes out, how people get in, who else
+    /// decides — and has what a people manager has without that mark. Not a mark a people manager can give or take.
+    /// </summary>
+    public bool Administrator { get; set; }
+
+    /// <summary>The person looks after the installation's people: as their manager or as an administrator.</summary>
+    public bool ManagesPeople => PeopleManager || Administrator;
+
     /// <summary>When the account last signed in; none for one that has not since this was first kept.</summary>
     public DateTimeOffset? LastSignInAt { get; set; }
 

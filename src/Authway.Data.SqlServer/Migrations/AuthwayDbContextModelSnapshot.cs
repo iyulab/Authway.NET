@@ -17,7 +17,7 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228125812_AddApplicationRoles";
+    public override string LastMigrationId => "20270101133350_AddAdministrators";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -144,6 +144,9 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(16)
                     .HasColumnType("nvarchar(16)")
                     .HasDefaultValue("person");
+
+                b.Property<bool>("Administrator")
+                    .HasColumnType("bit");
 
                 b.Property<string>("AvatarUrl")
                     .HasMaxLength(2048)
@@ -305,6 +308,13 @@ partial class AuthwayDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("ExpiresAt")
                     .HasColumnType("datetimeoffset");
+
+                b.Property<string>("MadeBy")
+                    .HasMaxLength(320)
+                    .HasColumnType("nvarchar(320)");
+
+                b.Property<Guid?>("MadeById")
+                    .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("Purpose")
                     .IsRequired()
