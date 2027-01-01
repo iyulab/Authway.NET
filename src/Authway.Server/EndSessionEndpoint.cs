@@ -2,7 +2,10 @@ using Authway.Server.Flows;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
+using OpenIddict.Server;
 using OpenIddict.Server.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -24,13 +27,18 @@ internal static class EndSessionEndpoint
 
     private static readonly FlowHints NoHints = new(null, null, []);
 
-    public static async Task<IResult> HandleAsync(HttpContext context, IOpenIddictApplicationManager applications, IFlowStore flows)
+    public static async Task<IResult> HandleAsync(HttpContext context, IOpenIddictApplicationManager applications, IFlowStore flows, IOptionsMonitor<OpenIddictServerOptions> server)
     {
         var request = context.GetOpenIddictServerRequest()
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
 
         // OpenIddict has checked the ID token hint and that the address to return to is one the application registered.
         var hint = (await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
+        if (hint?.GetClaim(Claims.Subject) is null && !string.IsNullOrEmpty(request.IdTokenHint) && !await SignedHereAsync(request.IdTokenHint, server.CurrentValue))
+        {
+            return Results.Redirect(ErrorPage.Address(context, Errors.InvalidRequest, "The id_token_hint is not an ID token of this server."));
+        }
+
         var clientId = hint?.GetClaim(Claims.AuthorizedParty) ?? hint?.GetAudiences().FirstOrDefault() ?? string.Empty;
         var application = clientId.Length == 0 ? null : await applications.FindByClientIdAsync(clientId);
         var clientName = application is null ? string.Empty : await applications.GetDisplayNameAsync(application) ?? clientId;
@@ -39,8 +47,27 @@ internal static class EndSessionEndpoint
         return Results.Redirect($"{LogoutScreen}?flow={Uri.EscapeDataString(flow.Id)}");
     }
 
+    /// <summary>
+    /// Whether this server signed the token. OpenIddict passes over a hint it does not accept, which is right for one
+    /// that was withdrawn with the session it is of — the person is asked — and not for one that is somebody
+    /// else's: a request with an error in it must not end at the application (RP-Initiated Logout 1.0 §4).
+    /// </summary>
+    private static async Task<bool> SignedHereAsync(string token, OpenIddictServerOptions options) =>
+        (await options.JsonWebTokenHandler.ValidateTokenAsync(token, new TokenValidationParameters
+        {
+            IssuerSigningKeys = options.SigningCredentials.Select(credentials => credentials.Key),
+            ValidateAudience = false,
+            ValidateIssuer = false,
+            ValidateLifetime = false,
+        })).IsValid;
+
+    /// <summary>
+    /// Where the browser goes afterwards. A request that names neither the person's ID token nor the application is
+    /// nobody's: that some application registered the address it asks for does not make it that application's, and
+    /// the browser is not sent there (RP-Initiated Logout 1.0 §3).
+    /// </summary>
     private static string Destination(OpenIddictRequest request) =>
-        string.IsNullOrEmpty(request.PostLogoutRedirectUri)
+        string.IsNullOrEmpty(request.PostLogoutRedirectUri) || (string.IsNullOrEmpty(request.IdTokenHint) && string.IsNullOrEmpty(request.ClientId))
             ? SignedOut
             : string.IsNullOrEmpty(request.State)
                 ? request.PostLogoutRedirectUri

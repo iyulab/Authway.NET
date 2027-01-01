@@ -43,6 +43,67 @@ public abstract partial class ServerTests
         Assert.Contains("/error?error=invalid_request", authorize.Headers.Location!.OriginalString, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("response_type=code&scope=openid&request=a.b.c", "request_not_supported")]
+    [InlineData("response_type=code&scope=openid&request_uri=https%3A%2F%2Fapp.example.test%2Frequest", "request_uri_not_supported")]
+    [InlineData("response_type=code&scope=openid%20not-registered", "invalid_scope")]
+    [InlineData("response_type=code&scope=openid", "invalid_request")]
+    [InlineData("scope=openid", "invalid_request")]
+    [InlineData("response_type=unknown&scope=openid", "unsupported_response_type")]
+    public async Task AMistakeOfTheApplication_IsToldToTheApplication_AtTheAddressItRegistered(string asked, string error)
+    {
+        var (application, _) = await RegisterApplicationAndPersonAsync();
+        var browser = server.CreateClient(followRedirects: false);
+
+        async Task<string> EndsAtAsync(string redirectUri, string more = "") =>
+            (await browser.GetAsync(new Uri($"/connect/authorize?client_id={application}&state=kept&redirect_uri={Uri.EscapeDataString(redirectUri)}&{asked}{more}", UriKind.Relative))).Headers.Location!.OriginalString;
+
+        var told = await EndsAtAsync(Callback);
+        Assert.StartsWith($"{Callback}?error={error}&", told, StringComparison.Ordinal);
+        Assert.Contains("&state=kept", told, StringComparison.Ordinal);
+
+        // An address the application did not register is not sent anything, and neither is a way of answering that does not exist.
+        Assert.Contains("/error?error=", await EndsAtAsync("https://elsewhere.invalid/cb"), StringComparison.Ordinal);
+        Assert.Contains("/error?error=", await EndsAtAsync(Callback, "&response_mode=unknown"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASignOut_WithATokenTheServerDidNotSign_EndsAtTheErrorPage_OneWithATokenThatWasWithdrawnAsks()
+    {
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var pkce = Pkce.New();
+        var browser = server.CreateClient(followRedirects: false);
+        var tokens = await ExchangeAsync(application, await SignInAndGetCodeAsync(browser, application, address, pkce), pkce.Verifier);
+        var idToken = tokens.Body.GetProperty("id_token").GetString()!;
+
+        async Task<string> LeaveAsync(string hint) =>
+            (await browser.GetAsync(new Uri($"/connect/logout?id_token_hint={Uri.EscapeDataString(hint)}&post_logout_redirect_uri={Uri.EscapeDataString(SignedOut)}", UriKind.Relative))).Headers.Location!.OriginalString;
+
+        var signature = idToken.LastIndexOf('.') + 1;
+        var forged = string.Concat(idToken.AsSpan(0, signature), idToken[signature] == 'A' ? "B" : "A", idToken.AsSpan(signature + 1));
+        Assert.Contains("/error?error=invalid_request", await LeaveAsync(forged), StringComparison.Ordinal);
+        Assert.Contains("/error?error=invalid_request", await LeaveAsync("not-a-token"), StringComparison.Ordinal);
+
+        Assert.True((await AdminClient(AdminKey).PutAsJsonAsync(UserAt(await PersonIdAsync(address)), new { active = false })).IsSuccessStatusCode);
+        Assert.StartsWith("/logout?flow=", await LeaveAsync(idToken), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASignOut_WithoutTheIdToken_ReturnsToTheApplicationOnlyWhenTheRequestNamesIt(bool named)
+    {
+        var (application, address) = await RegisterApplicationAndPersonAsync();
+        var browser = server.CreateClient(followRedirects: false);
+        await SignInAndGetCodeAsync(browser, application, address, Pkce.New());
+
+        var leaving = (await browser.GetAsync(new Uri($"/connect/logout?post_logout_redirect_uri={Uri.EscapeDataString(SignedOut)}{(named ? $"&client_id={application}" : string.Empty)}", UriKind.Relative))).Headers.Location!.OriginalString;
+        Assert.StartsWith("/logout?flow=", leaving, StringComparison.Ordinal);
+        var flow = leaving[(leaving.IndexOf('=', StringComparison.Ordinal) + 1)..];
+        var done = await BodyOfAsync(await browser.PostAsJsonAsync(new Uri($"/api/v1/logout-flows/{flow}", UriKind.Relative), new { confirmed = true }));
+        Assert.EndsWith(named ? SignedOut : "/signed-out", done.GetProperty("redirect_to").GetString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AnApplicationThatStopsSkippingConsent_AsksAgain_WhatWasAllowedWhileItDidNotAskIsWithdrawn()
     {
