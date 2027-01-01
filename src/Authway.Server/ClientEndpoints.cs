@@ -844,7 +844,10 @@ internal static class ClientEndpoints
                 descriptor.Permissions.Add(Permissions.Endpoints.EndSession);
                 descriptor.Permissions.Add(Permissions.GrantTypes.AuthorizationCode);
                 descriptor.Permissions.Add(Permissions.ResponseTypes.Code);
-                descriptor.Requirements.Add(Requirements.Features.ProofKeyForCodeExchange);
+                if (Public)
+                {
+                    descriptor.Requirements.Add(Requirements.Features.ProofKeyForCodeExchange);
+                }
             }
 
             if (GrantTypes.Contains(GrantTypesOf.RefreshToken))

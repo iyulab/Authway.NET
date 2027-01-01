@@ -57,7 +57,7 @@ public abstract partial class ServerTests
         using var refused = FromOrigin(HttpMethod.Post, "/connect/token", stranger);
         refused.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["grant_type"] = "authorization_code", ["code"] = "not-a-code", ["client_id"] = "nobody" });
         using var answered = await server.Client.SendAsync(refused);
-        Assert.Equal(HttpStatusCode.BadRequest, answered.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, answered.StatusCode);
         Assert.Equal("*", AllowedOrigin(answered));
     }
 

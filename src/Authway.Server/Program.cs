@@ -162,7 +162,9 @@ builder.Services.AddOpenIddict()
                .SetUserInfoEndpointUris("connect/userinfo")
                .SetEndSessionEndpointUris("connect/logout");
 
-        options.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange()
+        // PKCE is asked of a public client, by its registration (ClientSpec); one that proves itself with a
+        // secret may send it, and is then held to it.
+        options.AllowAuthorizationCodeFlow()
                .AllowRefreshTokenFlow()
                .AllowClientCredentialsFlow();
 
