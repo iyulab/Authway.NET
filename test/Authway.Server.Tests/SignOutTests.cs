@@ -142,7 +142,12 @@ public abstract partial class ServerTests
         var back = await browser.GetAsync(new Uri(next.RootElement.GetProperty("redirect_to").GetString()!, UriKind.RelativeOrAbsolute));
         var second = (await ExchangeAsync(application, HttpUtility.ParseQueryString(back.Headers.Location!.Query)["code"]!, pkce.Verifier)).Body;
 
-        // One authorization for each browser and application, however often they sign in.
+        // Still signed in, the browser is asked for nothing and the application gets its tokens again.
+        pkce = Pkce.New();
+        back = await browser.GetAsync(new Uri(AuthorizeUrl(application, pkce.Challenge), UriKind.Relative));
+        var third = (await ExchangeAsync(application, HttpUtility.ParseQueryString(back.Headers.Location!.Query)["code"]!, pkce.Verifier)).Body;
+
+        // One authorization for each sign-in and application, however often the application asks.
         var subject = Claims(second.GetProperty("access_token").GetString()!).GetProperty("sub").GetString()!;
         using (var scope = server.Services.CreateScope())
         {
@@ -153,14 +158,14 @@ public abstract partial class ServerTests
                 count += await authorizations.HasTypeAsync(authorization, AuthorizationTypes.AdHoc) ? 1 : 0;
             }
 
-            Assert.Equal(2, count);
+            Assert.Equal(3, count);
         }
 
         var leaving = (await browser.GetAsync(new Uri($"/connect/logout?id_token_hint={Uri.EscapeDataString(second.GetProperty("id_token").GetString()!)}", UriKind.Relative))).Headers.Location!.OriginalString;
         var done = await browser.PostAsync(new Uri($"/api/v1/logout-flows/{HttpUtility.ParseQueryString(leaving[(leaving.IndexOf('?') + 1)..])["flow"]}", UriKind.Relative), null);
         Assert.Equal(HttpStatusCode.OK, done.StatusCode);
 
-        foreach (var ended in new[] { first, second })
+        foreach (var ended in new[] { first, second, third })
         {
             Assert.Equal(HttpStatusCode.Unauthorized, (await UserInfoAsync(ended.GetProperty("access_token").GetString()!)).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, (await RefreshAsync(application, ended.GetProperty("refresh_token").GetString()!)).Status);
