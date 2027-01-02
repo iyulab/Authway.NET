@@ -166,7 +166,7 @@ internal static class AuthorizationEndpoint
         var identity = Identities.Of(user, consent.Scopes, authenticatedAt!.Value, named.Length > 0 ? named.Distinct(StringComparer.Ordinal) : null, method);
         identity.SetAuthorizationId(browser is null
             ? consent.AuthorizationId
-            : await grants.GrantAsync(browser, subject, application, consent.Scopes));
+            : await grants.GrantAsync(browser, subject, application, consent.Scopes, authenticatedAt.Value, context.Request.Headers.UserAgent.ToString()));
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 

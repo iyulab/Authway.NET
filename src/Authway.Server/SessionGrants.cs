@@ -1,10 +1,16 @@
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
+using Authway.Data;
+using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Authway.Server;
+
+/// <summary>A grant of which something still works, and the browser it was made in.</summary>
+internal sealed record WorkingGrant(string Id, string Browser, Device Device, DateTimeOffset? SignedInAt);
 
 /// <summary>
 /// What was given in which browser. The tokens of a person's grants are tied to an authorization that says the browser
@@ -16,19 +22,29 @@ internal sealed class SessionGrants(
     IOpenIddictAuthorizationManager authorizations,
     IOpenIddictTokenManager tokens,
     IOpenIddictApplicationManager applications,
+    AuthwayDbContext db,
     TimeProvider time)
 {
     private const string BrowserProperty = "authway_browser";
 
-    /// <summary>Records a grant made in the browser, and answers the authorization its tokens are to be tied to.</summary>
-    public async Task<string> GrantAsync(string browser, string subject, object application, IReadOnlyList<string> scopes)
+    private const string DeviceProperty = "authway_device";
+
+    private const string SignedInProperty = "authway_signed_in_at";
+
+    /// <summary>
+    /// Records a grant made in the browser, in the session of the sign-in, and answers the authorization its tokens are to
+    /// be tied to.
+    /// </summary>
+    public async Task<string> GrantAsync(string browser, string subject, object application, IReadOnlyList<string> scopes, DateTimeOffset signedInAt, string userAgent)
     {
+        var at = signedInAt.ToUnixTimeMilliseconds();
         var client = await applications.GetIdAsync(application);
         // One old enough to be removed when its last token has ended is left to end: it could go while this one is made.
         var since = time.GetUtcNow() - GrantCare.Kept + TimeSpan.FromDays(1);
         foreach (var made in await MadeInAsync(browser, subject, client))
         {
             if (await authorizations.GetCreationDateAsync(made) > since
+                && SignedInAt(await authorizations.GetPropertiesAsync(made))?.ToUnixTimeMilliseconds() == at
                 && (await authorizations.GetScopesAsync(made)).ToHashSet(StringComparer.Ordinal).SetEquals(scopes))
             {
                 return (await authorizations.GetIdAsync(made))!;
@@ -45,9 +61,39 @@ internal sealed class SessionGrants(
         };
         descriptor.Scopes.UnionWith(scopes);
         descriptor.Properties[BrowserProperty] = JsonSerializer.SerializeToElement(browser);
+        descriptor.Properties[DeviceProperty] = JsonSerializer.SerializeToElement(Device.Of(userAgent));
+        descriptor.Properties[SignedInProperty] = JsonSerializer.SerializeToElement(at);
         var created = await authorizations.CreateAsync(descriptor);
         return await authorizations.GetIdAsync(created) ?? throw new InvalidOperationException("The authorization has no id.");
     }
+
+    /// <summary>The person's grants that have an access or a refresh token that still works.</summary>
+    public async Task<List<WorkingGrant>> WorkingAsync(string subject)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        var found = await db.Set<OpenIddictEntityFrameworkCoreAuthorization<Guid>>().AsNoTracking()
+            .Where(a => a.Subject == subject && a.Status == Statuses.Valid && a.Type == AuthorizationTypes.AdHoc && a.Tokens.Any(t =>
+                t.Status == Statuses.Valid && t.ExpirationDate > now
+                && (t.Type == TokenTypeIdentifiers.AccessToken || t.Type == TokenTypeIdentifiers.RefreshToken)))
+            .ToListAsync();
+        var working = new List<WorkingGrant>();
+        foreach (var authorization in found)
+        {
+            var properties = await authorizations.GetPropertiesAsync(authorization);
+            if (!properties.TryGetValue(BrowserProperty, out var made) || made.GetString() is not { } browser)
+            {
+                continue;
+            }
+
+            var device = properties.TryGetValue(DeviceProperty, out var said) ? said.Deserialize<Device>()! : new Device(string.Empty, string.Empty);
+            working.Add(new((await authorizations.GetIdAsync(authorization))!, browser, device, SignedInAt(properties)));
+        }
+
+        return working;
+    }
+
+    private static DateTimeOffset? SignedInAt(ImmutableDictionary<string, JsonElement> properties) =>
+        properties.TryGetValue(SignedInProperty, out var at) ? DateTimeOffset.FromUnixTimeMilliseconds(at.GetInt64()) : null;
 
     /// <summary>
     /// Ends what the person was given in the browser, but for the applications installed on the device: they only borrowed the

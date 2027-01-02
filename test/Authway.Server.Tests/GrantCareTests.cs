@@ -58,8 +58,12 @@ public abstract partial class ServerTests
         var authorizations = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
         var client = (await scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>().FindByClientIdAsync(application))!;
 
-        var first = await grants.GrantAsync(browser, subject, client, [Scopes.OpenId]);
-        Assert.Equal(first, await grants.GrantAsync(browser, subject, client, [Scopes.OpenId]));
+        var signedIn = DateTimeOffset.UtcNow;
+        Task<string> GrantAsync(DateTimeOffset at) => grants.GrantAsync(browser, subject, client, [Scopes.OpenId], at, "Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36 Edg/140.0");
+        var first = await GrantAsync(signedIn);
+        Assert.Equal(first, await GrantAsync(signedIn));
+        // A later sign-in has one of its own: the list of devices tells when it was.
+        Assert.NotEqual(first, await GrantAsync(signedIn.AddMinutes(1)));
 
         var made = (await authorizations.FindByIdAsync(first))!;
         var descriptor = new OpenIddictAuthorizationDescriptor();
@@ -67,7 +71,46 @@ public abstract partial class ServerTests
         descriptor.CreationDate = DateTimeOffset.UtcNow - GrantCare.Kept;
         await authorizations.UpdateAsync(made, descriptor);
 
-        Assert.NotEqual(first, await grants.GrantAsync(browser, subject, client, [Scopes.OpenId]));
+        Assert.NotEqual(first, await GrantAsync(signedIn));
+    }
+
+    [Theory]
+    [InlineData("Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36 Edg/140.0", "Edge", "Windows")]
+    [InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile/15E148 Safari/604.1", "Safari", "iPhone")]
+    [InlineData("Mozilla/5.0 (Linux; Android 15) SamsungBrowser/28.0 Chrome/130.0 Mobile Safari/537.36", "Samsung Internet", "Android")]
+    [InlineData("curl/8.9", "", "")]
+    [InlineData("", "", "")]
+    public void ADevice_IsNamedAsItsPersonWouldNameIt(string userAgent, string browser, string system) =>
+        Assert.Equal(new Device(browser, system), Device.Of(userAgent));
+
+    [Fact]
+    public async Task OnlyAGrantOfWhichSomethingWorks_IsListed()
+    {
+        var (application, _) = await RegisterApplicationAndPersonAsync();
+        var subject = Guid.NewGuid().ToString();
+        using var scope = server.Services.CreateScope();
+        var grants = scope.ServiceProvider.GetRequiredService<SessionGrants>();
+        var tokens = scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>();
+        var client = (await scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>().FindByClientIdAsync(application))!;
+        var signedIn = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        foreach (var (browser, left) in new[] { ("works", 1), ("ran out", -1), ("no token", 0) })
+        {
+            var id = await grants.GrantAsync(browser, subject, client, [Scopes.OpenId], signedIn, "Firefox/140.0");
+            if (left != 0)
+            {
+                await tokens.CreateAsync(new OpenIddictTokenDescriptor
+                {
+                    AuthorizationId = id,
+                    Subject = subject,
+                    Type = TokenTypeIdentifiers.RefreshToken,
+                    Status = Statuses.Valid,
+                    ExpirationDate = DateTimeOffset.UtcNow.AddHours(left),
+                });
+            }
+        }
+
+        var listed = Assert.Single(await grants.WorkingAsync(subject));
+        Assert.Equal(("works", new Device("Firefox", string.Empty), signedIn), (listed.Browser, listed.Device, listed.SignedInAt));
     }
 
     private async Task<string> GrantMadeAsync(string subject, DateTimeOffset made, string type, string status, DateTimeOffset? expires)

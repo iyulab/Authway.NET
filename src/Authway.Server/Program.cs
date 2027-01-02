@@ -317,6 +317,7 @@ PeopleEndpoints.Map(app);
 InstallationEndpoints.Map(app);
 Authway.Server.Passkeys.PasskeyEndpoints.Map(app);
 SignOutEverywhere.Map(app);
+SignedInDevices.Map(app);
 
 app.Run();
 

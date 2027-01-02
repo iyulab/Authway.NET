@@ -42,6 +42,7 @@ internal static class CapabilitiesEndpoint
             ["ciba"] = false,
             ["administrator_created_accounts"] = true,
             ["email_change"] = await EmailChangeEndpoints.OfferedAsync(context),
+            ["signed_in_devices"] = true,
             ["groups"] = true,
             ["application_roles"] = true,
             ["access_evaluation"] = true,
