@@ -51,6 +51,41 @@ public abstract partial class ServerTests
         return client;
     }
 
+    [Fact]
+    public async Task AnInvitationNamesTheAccountTheCallNamesAndNobodyWithoutOne()
+    {
+        var recorder = new MailRecorder();
+        using var admin = AdminClientRecording(recorder);
+        using var made = await admin.PostAsJsonAsync(new Uri("/api/v1/users", UriKind.Relative), new { email = NewAddress(), name = "Dana", password = "A-long-passw0rd-of-Dana" });
+        Assert.Equal(HttpStatusCode.Created, made.StatusCode);
+        var dana = (await made.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("user").GetProperty("id").GetString()!;
+
+        using var named = await admin.PostAsJsonAsync(Invitations, new { email = NewAddress(), locale = "en", inviter_id = dana });
+        Assert.Equal(HttpStatusCode.Created, named.StatusCode);
+        var invitation = (await named.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("invitation");
+        Assert.Equal(dana, invitation.GetProperty("inviter_id").GetString());
+        Assert.Equal("Dana", invitation.GetProperty("inviter_name").GetString());
+        Assert.Contains("Dana invited you", recorder.Sent.Last().Message.Text, StringComparison.Ordinal);
+        using var again = await admin.PostAsync(InvitationAt(invitation.GetProperty("id").GetString()!, "/resend"), null);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Contains("Dana invited you", recorder.Sent.Last().Message.Text, StringComparison.Ordinal);
+
+        using var unnamed = await admin.PostAsJsonAsync(Invitations, new { email = NewAddress(), locale = "en" });
+        var plain = (await unnamed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("invitation");
+        Assert.Equal(JsonValueKind.Null, plain.GetProperty("inviter_id").ValueKind);
+        Assert.Equal("system", plain.GetProperty("inviter_name").GetString());
+        Assert.Contains("You are invited to", recorder.Sent.Last().Message.Text, StringComparison.Ordinal);
+
+        using var suspended = await admin.PutAsJsonAsync(new Uri($"/api/v1/users/{dana}", UriKind.Relative), new { active = false });
+        Assert.Equal(HttpStatusCode.OK, suspended.StatusCode);
+        foreach (object wrong in new object[] { dana, Guid.NewGuid().ToString(), "not-an-id", 7 })
+        {
+            using var refused = await admin.PostAsJsonAsync(Invitations, new { email = NewAddress(), inviter_id = wrong });
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal("inviter_id", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("field").GetString());
+        }
+    }
+
     private static string NewAddress() => $"invited-{Guid.NewGuid():N}@example.test";
 
     private static string TokenIn(Message message)

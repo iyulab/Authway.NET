@@ -10,6 +10,9 @@ public class Invitation
     public const string Accepted = "accepted";
     public const string Revoked = "revoked";
 
+    /// <summary>The name of an invitation no one is named on.</summary>
+    public const string Nobody = "system";
+
     public Guid Id { get; set; }
 
     /// <summary>The address invited, as it was written.</summary>
@@ -21,7 +24,10 @@ public class Invitation
     /// <summary>What the person who invited said to the person invited.</summary>
     public string? Message { get; set; }
 
-    /// <summary>Who invited, as the invitation names them.</summary>
+    /// <summary>The account that invited, when a person did or the call named one.</summary>
+    public Guid? InviterId { get; set; }
+
+    /// <summary>Who invited, as the invitation names them; <see cref="Nobody"/> when no one is named.</summary>
     public required string InviterName { get; set; }
 
     /// <summary>The OAuth <c>client_id</c> of the application the invitation is for, when it is for one.</summary>

@@ -127,7 +127,7 @@ internal static class SignUp
             Id = Guid.NewGuid(),
             Email = email,
             NormalizedEmail = normalized,
-            InviterName = Nobody,
+            InviterName = Invitation.Nobody,
             ClientId = clientId,
             TokenHash = InvitationEndpoints.Hash(token),
             SelfRequested = true,
@@ -156,7 +156,4 @@ internal static class SignUp
     public static async Task<bool> NeedsApprovalAsync(AuthwayDbContext db, SignupPolicy policy, string normalizedEmail, DateTimeOffset now) =>
         policy.Approval == SignupPolicy.ByAdmin
         && !await db.Invitations.AnyAsync(i => i.NormalizedEmail == normalizedEmail && !i.SelfRequested && i.Status == Invitation.Pending && i.ExpiresAt > now);
-
-    /// <summary>How the contract names the inviter of an invitation no person sent.</summary>
-    private const string Nobody = "system";
 }

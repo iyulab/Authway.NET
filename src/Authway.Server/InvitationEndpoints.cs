@@ -28,9 +28,6 @@ internal static partial class InvitationEndpoints
     /// <summary>How long a link works.</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(7);
 
-    /// <summary>Who an invitation names as its sender when no person sent it (the administration key).</summary>
-    private const string SystemInviter = "Authway";
-
     private static readonly string[] Statuses = ["pending", "accepted", "expired", "revoked"];
 
     public static void Map(RouteGroupBuilder admin)
@@ -125,6 +122,27 @@ internal static partial class InvitationEndpoints
             return Refuse("unknown_client", "That application is not one of this tenant's clients.", "client_id");
         }
 
+        // A caller that is no person says who invites by the account's id. The name is the account's own.
+        var inviter = PeopleEndpoints.ManagerOf(context);
+        if (body.Value.TryGetProperty("inviter_id", out var named) && named.ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
+        {
+            return Refuse("invalid_request", "inviter_id is an account's id.", "inviter_id");
+        }
+
+        if (String(body.Value, "inviter_id") is { Length: > 0 } inviterId)
+        {
+            if (inviter is not null)
+            {
+                return Refuse("invalid_request", "inviter_id is for a caller that is no person; a signed-in person is the inviter.", "inviter_id");
+            }
+
+            inviter = Guid.TryParse(inviterId, out _) ? await users.FindByIdAsync(inviterId) : null;
+            if (inviter is null or { Suspended: true })
+            {
+                return Refuse("invalid_request", "inviter_id names no active account of this organization.", "inviter_id");
+            }
+        }
+
         if (await users.FindByEmailAsync(email!) is not null)
         {
             return Problems.Refuse(StatusCodes.Status409Conflict, "user_already_member", "That address already has an account.", field: "email");
@@ -151,7 +169,7 @@ internal static partial class InvitationEndpoints
         // Inviting someone who waits for an approval is the answer.
         await using var transaction = await db.Database.BeginTransactionAsync();
         await requests.InvitedAsync(normalized);
-        return await IssueAsync(context, email!, String(body.Value, "message"), clientId, locale, answers: null, transaction);
+        return await IssueAsync(context, email!, String(body.Value, "message"), clientId, locale, inviter, answers: null, transaction);
     }
 
     /// <summary>
@@ -221,11 +239,11 @@ internal static partial class InvitationEndpoints
         await db.Invitations.Where(i => i.NormalizedEmail == request.NormalizedEmail && !i.SelfRequested && i.Status == Invitation.Pending)
             .ExecuteUpdateAsync(set => set.SetProperty(i => i.Status, Invitation.Revoked).SetProperty(i => i.UpdatedAt, now));
         var clientId = request.ClientId is { } from && await applications.FindByClientIdAsync(from) is not null ? from : null;
-        return await IssueAsync(context, request.Email, message, clientId, locale, request.Id, transaction);
+        return await IssueAsync(context, request.Email, message, clientId, locale, PeopleEndpoints.ManagerOf(context), request.Id, transaction);
     }
 
     /// <summary>Makes an invitation, records and mails it. The caller has checked who may be invited.</summary>
-    private static async Task<IResult> IssueAsync(HttpContext context, string email, string? message, string? clientId, string locale, Guid? answers, IDbContextTransaction transaction)
+    private static async Task<IResult> IssueAsync(HttpContext context, string email, string? message, string? clientId, string locale, ApplicationUser? inviter, Guid? answers, IDbContextTransaction transaction)
     {
         var services = context.RequestServices;
         var db = services.GetRequiredService<AuthwayDbContext>();
@@ -242,7 +260,8 @@ internal static partial class InvitationEndpoints
             Message = NullIfEmpty(message),
             SignupRequestId = answers,
             // A person is named by their name or address; the administration key is no one.
-            InviterName = PeopleEndpoints.ManagerOf(context) is { } manager ? manager.DisplayName ?? manager.Email! : SystemInviter,
+            InviterId = inviter?.Id,
+            InviterName = inviter is null ? Invitation.Nobody : string.IsNullOrWhiteSpace(inviter.DisplayName) ? inviter.Email! : inviter.DisplayName,
             ClientId = NullIfEmpty(clientId),
             TokenHash = Hash(token),
             HandedOver = !sends,
@@ -346,7 +365,9 @@ internal static partial class InvitationEndpoints
     {
         var manager = PeopleEndpoints.ManagerOf(context);
         return audit.RecordAsync(context, action, "invitation", invitation.Id.ToString(), actorId: manager?.Id, actorEmail: manager?.Email,
-            details: new Dictionary<string, object?> { ["email"] = invitation.Email });
+            details: invitation.InviterId is { } inviter
+                ? new Dictionary<string, object?> { ["email"] = invitation.Email, ["inviter_id"] = inviter.ToString() }
+                : new Dictionary<string, object?> { ["email"] = invitation.Email });
     }
 
     // ---- what an invitation is ------------------------------------------------------------
@@ -459,7 +480,8 @@ internal static partial class InvitationEndpoints
                 new Dictionary<string, object?>
                 {
                     ["link"] = link,
-                    ["inviterName"] = invitation.InviterName,
+                    // An invitation from before the id was kept has a name only.
+                    ["inviterName"] = invitation.InviterId is null && invitation.InviterName == Invitation.Nobody ? null : invitation.InviterName,
                     ["tenantName"] = await context.RequestServices.GetRequiredService<InstallationSettings>().NameAsync(),
                     ["message"] = invitation.Message,
                     // The person asked for the account: the mail says how to finish.
@@ -487,7 +509,7 @@ internal static partial class InvitationEndpoints
             ["tenant_id"] = AdminEndpoints.DefaultTenantId.ToString(),
             ["email"] = invitation.Email,
             ["status"] = StatusOf(invitation, now),
-            ["inviter_id"] = null,
+            ["inviter_id"] = invitation.InviterId?.ToString(),
             ["inviter_name"] = invitation.InviterName,
             ["tenant_name"] = tenantName,
             ["accepted_at"] = invitation.AcceptedAt is { } at ? Iso(at) : null,
