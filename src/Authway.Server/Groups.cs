@@ -157,7 +157,8 @@ internal sealed class Groups(AuthwayDbContext db, TimeProvider time)
 
     /// <summary>
     /// Puts an account in a group or takes it out. Says whether that changed anything. A group that carries a role of an
-    /// application is as good as the role, so only who <paramref name="mayGiveRoles"/> puts someone in one.
+    /// application is as good as the role, so only who <paramref name="mayGiveRoles"/> puts someone in one, and a people
+    /// manager where each of its roles was given so.
     /// </summary>
     public Task<(bool Value, IResult? Refusal)> SetMemberAsync(Guid id, Guid userId, bool member, bool mayGiveRoles) => ChangeAsync(async () =>
     {
@@ -177,7 +178,7 @@ internal sealed class Groups(AuthwayDbContext db, TimeProvider time)
             return (await membership.ExecuteDeleteAsync() > 0, null);
         }
 
-        if (!mayGiveRoles && await db.RoleAssignments.AnyAsync(a => a.GroupId == id))
+        if (!mayGiveRoles && await db.RoleAssignments.AnyAsync(a => a.GroupId == id && !a.ManagersMayAdd))
         {
             return (false, Problems.Refuse(StatusCodes.Status403Forbidden, "group_carries_roles",
                 "This group gives its members a role in an application. An administrator has to add them."));

@@ -54,20 +54,47 @@ internal static class ApplicationEndpoints
                 return InvalidId();
             }
 
-            var (changed, refused) = await all.SetRoleAsync(application, role, holder(key), given);
+            var toWhom = holder(key);
+            var (managersMayAdd, unread) = given && toWhom.Group is not null ? await ManagersMayAddAsync(context.Request) : (null, null);
+            if (unread is not null)
+            {
+                return unread;
+            }
+
+            var (changed, refused) = await all.SetRoleAsync(application, role, toWhom, given, managersMayAdd);
             if (refused is not null)
             {
                 return refused;
             }
 
-            if (changed)
+            if (changed is not RoleChange.None)
             {
-                await RecordAsync(audit, context, given ? AuditActions.RoleAssigned : AuditActions.RoleUnassigned, application,
-                    new() { ["role"] = role, [detail] = key.ToString() });
+                Dictionary<string, object?> details = new() { ["role"] = role, [detail] = key.ToString() };
+                if (managersMayAdd is { } may)
+                {
+                    details["managers_may_add"] = may;
+                }
+
+                await RecordAsync(audit, context,
+                    changed is RoleChange.Managers ? AuditActions.RoleManagersMayAdd : given ? AuditActions.RoleAssigned : AuditActions.RoleUnassigned, application, details);
             }
 
             return Results.NoContent();
         }
+    }
+
+    /// <summary>What a body says of people managers; null when there is none, or it says nothing of them.</summary>
+    private static async Task<(bool? May, IResult? Refusal)> ManagersMayAddAsync(HttpRequest request)
+    {
+        var (body, bad) = await ReadOptionalBodyAsync(request);
+        if (body is not { } read || !read.TryGetProperty("managers_may_add", out var said))
+        {
+            return (null, bad);
+        }
+
+        return said.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? (said.GetBoolean(), null)
+            : (null, Refuse("invalid_request", "managers_may_add is true or false.", "managers_may_add"));
     }
 
     private static async Task<IResult> ListAsync(HttpContext context, Applications applications)
@@ -313,6 +340,7 @@ internal static class ApplicationEndpoints
         if (assignment.User is not { } account)
         {
             view["group"] = new { id = assignment.GroupId, name = assignment.GroupName };
+            view["managers_may_add"] = assignment.ManagersMayAdd;
             return view;
         }
 

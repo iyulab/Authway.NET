@@ -72,5 +72,8 @@ public class RoleAssignment
 
     public Guid? GroupId { get; set; }
 
+    /// <summary>People managers may put someone in the group although it has this role. Nothing for an account.</summary>
+    public bool ManagersMayAdd { get; set; }
+
     public DateTimeOffset AssignedAt { get; set; }
 }

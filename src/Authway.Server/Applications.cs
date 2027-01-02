@@ -45,8 +45,11 @@ internal sealed record ApplicationClientView(Guid Id, string ClientId, string Na
 /// <summary>Who has a role: an account or a group, one of the two.</summary>
 internal sealed record RoleHolder(Guid? User, Guid? Group);
 
+/// <summary>What giving or taking a role changed: nothing, who has it, or whether people managers may add to the group that had it.</summary>
+internal enum RoleChange { None, Holder, Managers }
+
 /// <summary>A role that was given, and the account or the group it was given to.</summary>
-internal sealed record AssignmentView(string Role, DateTimeOffset AssignedAt, GroupMemberView? User, Guid? GroupId, string? GroupName);
+internal sealed record AssignmentView(string Role, DateTimeOffset AssignedAt, GroupMemberView? User, Guid? GroupId, string? GroupName, bool ManagersMayAdd);
 
 /// <summary>A role somebody has in an application, and the group it came by; none when it was given to them.</summary>
 internal sealed record HeldRole(Guid ApplicationId, string Application, string Key, string Name, Guid? GroupId, string? GroupName);
@@ -249,39 +252,45 @@ internal sealed class Applications(AuthwayDbContext db, Groups groups, TimeProvi
         return (true, null);
     });
 
-    /// <summary>Gives a role to an account or a group, or takes it away. Says whether that changed anything.</summary>
-    public Task<(bool Value, IResult? Refusal)> SetRoleAsync(Guid id, string role, RoleHolder holder, bool given) => ChangeAsync(() => NoHolderAsync(holder), async () =>
+    /// <summary>
+    /// Gives a role to an account or a group, or takes it away. Says what that changed. <paramref name="managersMayAdd"/>
+    /// says whether people managers may put someone in the group although it has the role; null leaves it as it is, which
+    /// is no for a role given now.
+    /// </summary>
+    public Task<(RoleChange Value, IResult? Refusal)> SetRoleAsync(Guid id, string role, RoleHolder holder, bool given, bool? managersMayAdd = null) => ChangeAsync(() => NoHolderAsync(holder), async () =>
     {
         if (!await db.Applications.AnyAsync(a => a.Id == id))
         {
-            return (false, NoApplication());
+            return (RoleChange.None, NoApplication());
         }
 
         // Some databases pass over spaces at the end when they compare; no key has any.
         if (!RoleDeclaration.IsWord(role) || !await db.ApplicationRoles.AnyAsync(r => r.ApplicationId == id && r.Key == role))
         {
-            return (false, Problems.Refuse(StatusCodes.Status404NotFound, "not_found", "The application declares no such role."));
+            return (RoleChange.None, Problems.Refuse(StatusCodes.Status404NotFound, "not_found", "The application declares no such role."));
         }
 
         if (await NoHolderAsync(holder) is { } unknown)
         {
-            return (false, unknown);
+            return (RoleChange.None, unknown);
         }
 
         var assignment = db.RoleAssignments.Where(a => a.ApplicationId == id && a.RoleKey == role && a.UserId == holder.User && a.GroupId == holder.Group);
         if (!given)
         {
-            return (await assignment.ExecuteDeleteAsync() > 0, null);
+            return (await assignment.ExecuteDeleteAsync() > 0 ? RoleChange.Holder : RoleChange.None, null);
         }
 
         if (await assignment.AnyAsync())
         {
-            return (false, null);
+            return managersMayAdd is { } may && await assignment.Where(a => a.ManagersMayAdd != may).ExecuteUpdateAsync(a => a.SetProperty(x => x.ManagersMayAdd, may)) > 0
+                ? (RoleChange.Managers, null)
+                : (RoleChange.None, null);
         }
 
-        db.RoleAssignments.Add(new RoleAssignment { Id = Guid.NewGuid(), ApplicationId = id, RoleKey = role, UserId = holder.User, GroupId = holder.Group, AssignedAt = time.GetUtcNow() });
+        db.RoleAssignments.Add(new RoleAssignment { Id = Guid.NewGuid(), ApplicationId = id, RoleKey = role, UserId = holder.User, GroupId = holder.Group, ManagersMayAdd = managersMayAdd ?? false, AssignedAt = time.GetUtcNow() });
         await db.SaveChangesAsync();
-        return (true, null);
+        return (RoleChange.Holder, null);
     });
 
     /// <summary>One page of who has the roles of an application, by role, groups first; an empty role is every role.</summary>
@@ -309,7 +318,7 @@ internal sealed class Applications(AuthwayDbContext db, Groups groups, TimeProvi
             select new AssignmentView(
                 assignment.RoleKey, assignment.AssignedAt,
                 user == null ? null : new GroupMemberView(user.Id, user.Email, user.DisplayName, user.Suspended, assignment.AssignedAt),
-                assignment.GroupId, @group == null ? null : @group.Name)).Skip(offset).Take(limit).ToListAsync();
+                assignment.GroupId, @group == null ? null : @group.Name, assignment.ManagersMayAdd)).Skip(offset).Take(limit).ToListAsync();
         return (page, await found.CountAsync(), null);
     }
 
@@ -382,7 +391,8 @@ internal sealed class Applications(AuthwayDbContext db, Groups groups, TimeProvi
     /// Makes a change that names an account, a group or a client. An account or a client may be deleted while it is
     /// made; the answer is then that of one that was not there.
     /// </summary>
-    private async Task<(bool Value, IResult? Refusal)> ChangeAsync(Func<Task<IResult?>> gone, Func<Task<(bool Value, IResult? Refusal)>> change)
+    private async Task<(T Value, IResult? Refusal)> ChangeAsync<T>(Func<Task<IResult?>> gone, Func<Task<(T Value, IResult? Refusal)>> change)
+        where T : struct
     {
         try
         {
@@ -393,7 +403,7 @@ internal sealed class Applications(AuthwayDbContext db, Groups groups, TimeProvi
             db.ChangeTracker.Clear();
             if (await gone() is { } refusal)
             {
-                return (false, refusal);
+                return (default, refusal);
             }
 
             throw;

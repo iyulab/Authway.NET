@@ -232,6 +232,19 @@ public abstract partial class ServerTests
             // Out is no way to a role.
             Assert.Equal(HttpStatusCode.NoContent, (await admin.PutAsync(new Uri($"/api/v1/groups/{group}/members/{person}", UriKind.Relative), null)).StatusCode);
             Assert.Equal(HttpStatusCode.NoContent, (await AsAsync(token, HttpMethod.Delete, member)).StatusCode);
+
+            // Opened by who may give the role, and by no role that is given later.
+            Task<HttpResponseMessage> GiveItAsync(string role, string? body) => admin.PutAsync(ApplicationsAt($"/{application}/roles/{role}/groups/{group}"), body is null ? null : new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.NoContent, (await GiveItAsync("editor", """{"managers_may_add":true}""")).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await GiveItAsync("editor", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await AsAsync(token, HttpMethod.Put, member)).StatusCode);
+            Assert.True((await BodyOfAsync(await admin.GetAsync(ApplicationsAt($"/{application}/assignments")))).GetProperty("assignments")[0].GetProperty("managers_may_add").GetBoolean());
+            Assert.Equal(HttpStatusCode.NoContent, (await GiveItAsync("viewer", "{}")).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await AsAsync(token, HttpMethod.Delete, member)).StatusCode);
+            await AssertRefusedAsync(await AsAsync(token, HttpMethod.Put, member), HttpStatusCode.Forbidden, "group_carries_roles");
+            await AssertRefusedAsync(await GiveItAsync("viewer", """{"managers_may_add":null}"""), HttpStatusCode.BadRequest, "invalid_request", "managers_may_add");
+            var changes = (await BodyOfAsync(await admin.GetAsync(new Uri("/api/v1/audit/logs?action=role.managers_may_add_changed", UriKind.Relative)))).GetProperty("logs");
+            Assert.Single(changes.EnumerateArray(), l => l.GetProperty("resource_id").GetString() == application);
         }
         finally
         {

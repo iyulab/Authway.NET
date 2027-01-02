@@ -48,6 +48,7 @@ internal static class AuditActions
     public const string ApplicationClientRemoved = "application.client_removed";
     public const string RoleAssigned = "role.assigned";
     public const string RoleUnassigned = "role.unassigned";
+    public const string RoleManagersMayAdd = "role.managers_may_add_changed";
     public const string InvitationCreated = "invitation.created";
     public const string InvitationResent = "invitation.resent";
     public const string InvitationRevoked = "invitation.revoked";
@@ -105,6 +106,7 @@ internal static class AuditActions
         (ApplicationClientRemoved, "Client removed from an application"),
         (RoleAssigned, "Role given to a user or a group"),
         (RoleUnassigned, "Role taken from a user or a group"),
+        (RoleManagersMayAdd, "Whether people managers may add to a group that has a role changed"),
         (InvitationCreated, "Invitation sent"),
         (InvitationResent, "Invitation sent again"),
         (InvitationRevoked, "Invitation revoked"),
